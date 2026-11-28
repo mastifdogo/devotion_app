@@ -142,6 +142,11 @@ class SettingsStore(context: Context) {
         get() = prefs.getLong(KEY_LAST_SYNC, 0L)
         set(value) = prefs.edit().putLong(KEY_LAST_SYNC, value).apply()
 
+    /** Device time the reading reminder last asked the server for new readings (also when it failed). */
+    var reminderCheckMillis: Long
+        get() = prefs.getLong(KEY_REMINDER_CHECK, 0L)
+        set(value) = prefs.edit().putLong(KEY_REMINDER_CHECK, value).apply()
+
     /** Message of the last failed sync; "" after a successful one. */
     var lastSyncError: String
         get() = prefs.getString(KEY_LAST_SYNC_ERROR, "") ?: ""
@@ -267,6 +272,7 @@ class SettingsStore(context: Context) {
         const val KEY_DAILY_SYNC = "daily_sync_minutes"
         const val KEY_LAST_SYNC = "last_sync_millis"
         const val KEY_LAST_SYNC_ERROR = "last_sync_error"
+        const val KEY_REMINDER_CHECK = "reminder_check_millis"
         const val KEY_WALL_ON_START = "wallpaper_new_on_start"
         const val KEY_WALL_START_TOPIC = "wallpaper_start_topic"
         const val KEY_WALL_TOPICS = "wallpaper_topics_cache"

@@ -83,4 +83,33 @@ class ReminderLogicTest {
         // Not measured yet.
         assertFalse(ReminderLogic.isAtBottom(0, Int.MAX_VALUE, 16))
     }
+
+    @Test
+    fun shouldCheckServer_onlyWhenNothingIsLeftToRemindAbout() {
+        val noon = 12 * 60
+        val interval = ReminderLogic.CHECK_INTERVAL_MILLIS
+        val now = 1_000_000_000_000L
+        fun check(
+            enabled: Boolean = true,
+            automaticSync: Boolean = true,
+            list: List<Entry> = entries,
+            read: Set<Long> = setOf(2L),
+            minutes: Int = noon,
+            last: Long = now - interval,
+        ) = ReminderLogic.shouldCheckServer(enabled, automaticSync, list, read, minutes, 21 * 60, 7 * 60, now, last)
+
+        // The latest reading is read: a new one may be on the server.
+        assertTrue(check())
+        // So it may when nothing was ever synced.
+        assertTrue(check(list = emptyList(), read = emptySet(), last = 0L))
+        // An unread latest reading is already being reminded about.
+        assertFalse(check(read = setOf(1L)))
+        // Reminders off, "Sync automatically" Off, quiet hours: no network.
+        assertFalse(check(enabled = false))
+        assertFalse(check(automaticSync = false))
+        assertFalse(check(minutes = 23 * 60))
+        // Not more often than the interval; a last check in the future (clock changed) does not block.
+        assertFalse(check(last = now - interval + 1))
+        assertTrue(check(last = now + 5))
+    }
 }

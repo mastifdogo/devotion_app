@@ -32,6 +32,8 @@ sealed class ReminderDecision {
 object ReminderLogic {
     const val DEFAULT_QUIET_FROM = 21 * 60
     const val DEFAULT_QUIET_UNTIL = 7 * 60
+    /** The reminder asks the server for new readings at most this often. */
+    const val CHECK_INTERVAL_MILLIS = 30 * 60_000L
 
     /**
      * The latest reading: the newest by the lists' order (entry_date, falling back to created_at)
@@ -59,6 +61,32 @@ object ReminderLogic {
         if (latest.id in readIds) return ReminderDecision.Cancel
         if (TimeWindow.contains(nowMinutes, quietFrom, quietUntil)) return ReminderDecision.Quiet
         return ReminderDecision.Notify(latest.id, latest.title.trim().ifEmpty { "Devotion" })
+    }
+
+    /**
+     * Should the reminder check ask the server for new readings now? The reminder only knows the
+     * readings on the phone, so once the latest one is read (or there is none) somebody has to
+     * fetch tomorrow's, also when "Sync automatically" does nothing in the background. True when
+     * reminders are on, automatic sync is not Off ([automaticSync]), it is not quiet hours, there
+     * is nothing to remind about, and the last sync or check ([lastCheckMillis]) is at least
+     * [CHECK_INTERVAL_MILLIS] ago (or in the future: the clock was changed).
+     */
+    fun shouldCheckServer(
+        enabled: Boolean,
+        automaticSync: Boolean,
+        entries: List<Entry>,
+        readIds: Set<Long>,
+        nowMinutes: Int,
+        quietFrom: Int,
+        quietUntil: Int,
+        nowMillis: Long,
+        lastCheckMillis: Long,
+    ): Boolean {
+        if (!enabled || !automaticSync) return false
+        if (TimeWindow.contains(nowMinutes, quietFrom, quietUntil)) return false
+        val latest = latestEntry(entries)
+        if (latest != null && latest.id !in readIds) return false
+        return lastCheckMillis > nowMillis || nowMillis - lastCheckMillis >= CHECK_INTERVAL_MILLIS
     }
 
     /** "Today's reading is waiting: The Good Shepherd". */

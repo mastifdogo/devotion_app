@@ -13,21 +13,31 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.mastifdogo.devotion.MainActivity
 import com.mastifdogo.devotion.R
+import com.mastifdogo.devotion.data.ApiClient
+import com.mastifdogo.devotion.data.EntryStore
 import com.mastifdogo.devotion.data.ReadStore
 import com.mastifdogo.devotion.data.SettingsStore
+import com.mastifdogo.devotion.data.SyncLock
 import com.mastifdogo.devotion.data.readCachedEntries
+import com.mastifdogo.devotion.logic.AutoSync
 import com.mastifdogo.devotion.logic.ReminderDecision
 import com.mastifdogo.devotion.logic.ReminderLogic
 import com.mastifdogo.devotion.logic.ServerAddress
 import java.time.LocalTime
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /**
  * The "Today's reading is waiting" reminder: about every 15 minutes (WorkManager's minimum), while
  * the latest daily reading is unread and it is not quiet hours, one notification that is replaced
  * rather than stacked, and removed as soon as the reading is read. Lessons are not readings here: a
- * newer lesson, read or not, changes nothing. It needs no network: it looks at the
- * entries and read marks cached on the phone.
+ * newer lesson, read or not, changes nothing. It looks at the entries and read marks cached on the
+ * phone; when there is nothing left to remind about, the periodic check also asks the server for
+ * new readings (see [ReadingReminder.check]), so tomorrow's reading is noticed without the app
+ * being opened.
  */
 object ReadingReminder {
     const val CHANNEL_ID = "reading_reminders"
@@ -47,6 +57,56 @@ object ReadingReminder {
         } else {
             workManager.cancelUniqueWork(WORK_NAME)
             cancel(context)
+        }
+    }
+
+    /**
+     * The periodic check: fetches new readings when that is due, then [evaluate]s. Without this a
+     * phone that only syncs "When the app opens" never learns that a new reading exists, and the
+     * reminder stays silent from the moment the last one was read. Never throws, except cancellation.
+     */
+    suspend fun check(context: Context) {
+        val app = context.applicationContext
+        try {
+            fetchNewReadings(app)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // No network, server down: the next check tries again.
+        }
+        withContext(Dispatchers.IO) { evaluate(app) }
+    }
+
+    /** Syncs the entry list (only that) when [ReminderLogic.shouldCheckServer] says it is time. */
+    private suspend fun fetchNewReadings(app: Context) {
+        val settings = SettingsStore(app)
+        val server = settings.serverUrl
+        if (ServerAddress.normalize(server).isEmpty()) return
+        val key = ServerAddress.key(server)
+        val now = LocalTime.now()
+        val nowMillis = System.currentTimeMillis()
+        val due = withContext(Dispatchers.IO) {
+            ReminderLogic.shouldCheckServer(
+                enabled = settings.remindersEnabled,
+                automaticSync = AutoSync.fromKey(settings.autoSync) != AutoSync.OFF,
+                entries = readCachedEntries(app.filesDir),
+                readIds = ReadStore(app.filesDir).load(key, settings.profileFor(key)?.id ?: 0L),
+                nowMinutes = now.hour * 60 + now.minute,
+                quietFrom = settings.quietFromMinutes,
+                quietUntil = settings.quietUntilMinutes,
+                nowMillis = nowMillis,
+                lastCheckMillis = maxOf(settings.lastSyncMillis, settings.reminderCheckMillis),
+            )
+        }
+        if (!due) return
+        // Recorded before the attempt: a server that cannot be reached is not asked every 15 minutes.
+        settings.reminderCheckMillis = nowMillis
+        SyncLock.mutex.withLock {
+            withContext(Dispatchers.IO) {
+                val store = EntryStore(app.filesDir)
+                store.load()
+                store.sync(ApiClient(), server)
+            }
         }
     }
 
@@ -124,7 +184,7 @@ object ReadingReminder {
 /** The periodic check behind [ReadingReminder]. */
 class ReminderWorker(appContext: Context, params: WorkerParameters) : CoroutineWorker(appContext, params) {
     override suspend fun doWork(): Result {
-        ReadingReminder.evaluate(applicationContext)
+        ReadingReminder.check(applicationContext)
         return Result.success()
     }
 }

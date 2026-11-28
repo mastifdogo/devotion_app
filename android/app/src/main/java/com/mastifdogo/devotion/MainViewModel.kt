@@ -425,7 +425,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Opens an entry by id (the reading reminder was tapped). */
     fun openEntryById(entryId: Long) {
-        if (entryById(entryId) != null) screen = Screen.Detail(entryId)
+        if (entryById(entryId) != null) {
+            screen = Screen.Detail(entryId)
+            return
+        }
+        // The reminder may be about a reading that a background check fetched after this list was
+        // loaded (the app was still in memory): read the list from disk again.
+        viewModelScope.launch {
+            val cached = withContext(Dispatchers.IO) { SyncLock.mutex.withLock { store.load() } }
+            entries = cached.entries
+            lastSyncMillis = cached.lastSyncMillis
+            cachedAudio = store.cachedAudioFiles()
+            if (entryById(entryId) != null) screen = Screen.Detail(entryId)
+        }
     }
 
     // ---- follow along -------------------------------------------------------------------------
