@@ -65,6 +65,21 @@ ENV
 	chmod 0640 "/etc/$APP/$APP.env"
 fi
 
+# The programs the server runs. The container template has them all; a machine set up by
+# hand, or a container from before one was needed, gets what is missing here, so an update
+# brings it along. Not being able to (no apt, no network) is said and does not stop the install.
+missing=""
+for need in lame:lame smbclient:smbclient curl:curl jq:jq; do
+	command -v "${need%%:*}" >/dev/null 2>&1 || missing="$missing ${need##*:}"
+done
+if [ -n "$missing" ]; then
+	echo "install: installing$missing"
+	if ! command -v apt-get >/dev/null 2>&1 ||
+		! { apt-get update -q >/dev/null 2>&1; DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends $missing >/dev/null; }; then
+		echo "install: WARNING: could not install$missing; install it by hand (lame makes the audio, smbclient writes backups and the archive)" >&2
+	fi
+fi
+
 # Piper: the voice that reads the entries aloud, running on this machine.
 if [ "${SKIP_PIPER:-0}" != 1 ] && [ ! -x /opt/piper/piper ]; then
 	command -v curl >/dev/null || die "curl is needed to download Piper"
