@@ -33,6 +33,10 @@ CPUWeight=50
 # Sandboxing. In an unprivileged Proxmox container these need the "nesting"
 # feature; without it the service fails with status 226/NAMESPACE.
 NoNewPrivileges=yes
+# Only CAP_NET_BIND_SERVICE: backups to an NFS export connect from a reserved
+# port (below 1024), as NFS servers expect unless they allow non-root mounts.
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+AmbientCapabilities=CAP_NET_BIND_SERVICE
 ProtectSystem=strict
 ReadWritePaths=/var/lib/devotion
 ProtectHome=yes

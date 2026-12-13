@@ -38,7 +38,7 @@ Gmail ──(OAuth, read-only)──▶ server ──▶ Claude: email → entri
    log in on the console.
 4. The page asks you to choose an admin password, and then everything is set
    up there, one tab per subject (Status, Entries, Emails, Gmail, Claude,
-   Audio, App & people, Wallpapers, Bibles, Archive, Updates, Password):
+   Audio, App & people, Wallpapers, Bibles, Archive, Backup, Updates, Password):
 
    - **Gmail**: the OAuth client and the keywords (see below).
    - **Reading the emails**: your Anthropic API key.
@@ -55,6 +55,8 @@ Gmail ──(OAuth, read-only)──▶ server ──▶ Claude: email → entri
    - **Bible versions**: which public-domain translations the server stores
      for the app to download.
    - **Archive**: the network share older entries are moved to.
+   - **Backup**: copies of the database, at set times, to an SMB share or an NFS
+     export (see [Backup](#backup-to-a-nas)).
    - **Updates**, **Admin password**, and a light/dark theme switch at the top.
 
 To keep the data on the host instead of inside the container, bind-mount a
@@ -168,6 +170,34 @@ or removed.
 
 The share is written with `smbclient`, so nothing has to be mounted in the
 container.
+
+### Backup to a NAS
+
+Under **Backup**, choose where copies of the database go: an SMB share, or
+an NFS export. A backup holds every entry, person, highlight and comment and
+the settings (with the Gmail connection and API keys, so keep it private);
+audio, voices, Bibles and wallpapers are made or downloaded again. Set the
+times of day to back up (for example `03:00`) and how many to keep; older ones
+are removed. *Back up now* makes one at once, and *Show backups* lists them,
+each with a button to restore it (the server then restarts with it, keeping
+the database it had as `devotion.db.before-restore`).
+
+- **SMB share**: `//server/share`, a folder, and a user that may write there.
+  The server uses `smbclient`.
+- **NFS export**: the NAS's name or address, the export's path (such as
+  `/mnt/tank/backups`), a folder inside it, and the user and group ids to
+  write as (990, the container's `devotion` user, unless the NAS maps every
+  user to one of its own). The server speaks NFSv4.2 itself over TCP port
+  2049, so nothing is mounted and it works in an unprivileged container. On
+  the NAS: turn on NFSv4 (4.2), limit the export to the container's address,
+  set a *Mapall* user that owns only that dataset, and leave *Allow non-root
+  mount* off: the server connects from a reserved port, which its systemd
+  unit allows with `CAP_NET_BIND_SERVICE` and no other capability. A ZFS
+  snapshot task on the dataset keeps a deleted backup recoverable.
+
+Each backup is uploaded under a temporary name and renamed when complete, so
+a half-written one never shows up as a backup. *Test the share* writes and
+removes a small file, and says how much space is free.
 
 ### Reading in a browser
 

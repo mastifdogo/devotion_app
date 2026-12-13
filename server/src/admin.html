@@ -250,16 +250,42 @@ section.off { display:none; }
 	<p class="small muted">Saves a copy of this server's database to a network share: every entry, person, highlight and comment, and these settings (including the Gmail connection and API keys, so keep the share private). Audio, voices, Bibles and wallpapers are not in it; they are made or downloaded again after a restore.</p>
 	<p id="backup-status" class="small"></p>
 	<div class="grid">
+		<div><label for="backup_target">Back up to</label><select id="backup_target" data-setting><option value="smb">An SMB share</option><option value="nfs">An NFS export</option></select></div>
+	</div>
+	<div class="grid" data-backup="nfs">
+		<div><label for="backup_nfs_server">Server</label><input id="backup_nfs_server" data-setting placeholder="nas.local or 192.168.1.20" autocomplete="off"></div>
+		<div><label for="backup_nfs_export">Export path</label><input id="backup_nfs_export" data-setting placeholder="/mnt/tank/backups" autocomplete="off"></div>
+		<div><label for="backup_nfs_folder">Folder in the export</label><input id="backup_nfs_folder" data-setting placeholder="devotion" autocomplete="off"></div>
+		<div><label for="backup_nfs_uid">User id to write as</label><input id="backup_nfs_uid" data-setting inputmode="numeric"></div>
+		<div><label for="backup_nfs_gid">Group id to write as</label><input id="backup_nfs_gid" data-setting inputmode="numeric"></div>
+	</div>
+	<div data-backup="nfs">
+		<p class="small muted">The server connects over NFSv4.2 itself (TCP port 2049), so nothing is mounted and it works in an unprivileged container. NFS has no password: the files are written as the user and group ids above.</p>
+		<details class="small">
+			<summary>Setting up the export (TrueNAS and others)</summary>
+			<ol>
+				<li>Turn on NFSv4 for the NFS service (TrueNAS: <strong>System → Services → NFS</strong>, enable NFSv4). The server needs NFS 4.2.</li>
+				<li>Limit the export to this container's IP address (TrueNAS: <strong>Hosts</strong> or <strong>Networks</strong>).</li>
+				<li>Set <strong>Mapall User/Group</strong> to a NAS user of its own that owns only this dataset, so the files belong to it whatever ids are sent; or put that user's ids above.</li>
+				<li>Leave <strong>Allow non-root mount</strong> off: the server connects from a reserved port, as the system's own NFS client does.</li>
+				<li>Add a periodic ZFS snapshot task on the dataset, so a backup deleted over NFS can still be got back.</li>
+				<li>Press <strong>Test the share</strong> below.</li>
+			</ol>
+		</details>
+	</div>
+	<div class="grid" data-backup="smb">
 		<div><label for="backup_smb_share">Share (SMB)</label><input id="backup_smb_share" data-setting placeholder="//nas.local/backups" autocomplete="off"></div>
 		<div><label for="backup_smb_folder">Folder in the share</label><input id="backup_smb_folder" data-setting autocomplete="off"></div>
 		<div><label for="backup_smb_username">User name</label><input id="backup_smb_username" data-setting autocomplete="off"></div>
 		<div><label for="backup_smb_password">Password</label><input id="backup_smb_password" data-setting data-secret type="password" autocomplete="off"></div>
 		<div><label for="backup_smb_domain">Domain or workgroup (optional)</label><input id="backup_smb_domain" data-setting autocomplete="off"></div>
+	</div>
+	<div class="grid">
 		<div><label for="backup_times">Back up every day at (empty: only by hand)</label><input id="backup_times" data-setting placeholder="03:00" autocomplete="off"></div>
 		<div><label for="backup_keep">Backups to keep</label><input id="backup_keep" data-setting inputmode="numeric"></div>
 	</div>
 	<p class="small muted">Times are in the time zone chosen on the Gmail tab. Several times can be given, like <code>03:00, 15:00</code>.</p>
-	<div class="row"><button data-save>Save</button><button class="plain" id="backup-copy">Use the Archive tab's share</button><button class="plain" id="backup-test">Test the share</button><button class="plain" id="backup-run">Back up now</button></div>
+	<div class="row"><button data-save>Save</button><button class="plain" id="backup-copy" data-backup="smb">Use the Archive tab's share</button><button class="plain" id="backup-test">Test the share</button><button class="plain" id="backup-run">Back up now</button></div>
 	<h3>Backups on the share</h3>
 	<div class="row"><button class="plain" id="backup-list">Show backups</button></div>
 	<div class="scroll"><table id="backups"></table></div>
@@ -335,6 +361,10 @@ function fillForm() {
 		else input.value = state.engines?.[input.id] ?? state.settings[input.id] ?? '';
 	}
 	showEngine();
+	showBackupTarget();
+}
+function showBackupTarget() {
+	for (const d of document.querySelectorAll('[data-backup]')) d.hidden = d.dataset.backup !== $('backup_target').value;
 }
 const usesPiper = () => Object.values(state.engines || {}).includes('piper');
 const usesAudio = () => [state.engines?.readings_engine, state.engines?.lessons_engine].some((e) => e && e !== 'none');
@@ -520,6 +550,7 @@ $('password-form').onsubmit = act(async () => {
 });
 $('logout').onclick = act(async () => { await api('/admin/api/logout', {}); showLogin(); });
 for (const e of document.querySelectorAll('[data-engine], #bible_premium')) e.onchange = showEngine;
+$('backup_target').onchange = showBackupTarget;
 $('read-all-start').onclick = act(async () => { state = await api('/admin/api/bible-audio/read-all', { version: $('read-all-version').value }); render(); toast('Started. This page shows how far it is.'); });
 $('read-all-stop').onclick = act(async () => { state = await api('/admin/api/bible-audio/read-all/stop', {}); render(); });
 $('bible-audio-clear').onclick = act(async () => { state = await api('/admin/api/bible-audio/clear', {}); render(); toast('Removed. Chapters are read again when someone listens.'); });
