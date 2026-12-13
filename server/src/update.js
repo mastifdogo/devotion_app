@@ -1,6 +1,7 @@
 // Manual update check against the GitHub repository's releases. Nothing here
 // runs on a schedule: GitHub is asked only when an admin presses the button.
-import { writeFile } from 'node:fs/promises';
+import { writeFile, mkdir } from 'node:fs/promises';
+import path from 'node:path';
 
 export class UpdateError extends Error {
 	constructor(message, status = 502) {
@@ -38,7 +39,7 @@ export class Updater {
 	}
 
 	canInstall() {
-		return Boolean(this.config.updateRequestFile);
+		return Boolean(this.config.updateConfigDir);
 	}
 
 	async check() {
@@ -83,15 +84,17 @@ export class Updater {
 	}
 
 	/**
-	 * Hands the tag to the root-owned updater (devotion-update.path watches this
-	 * file). The server itself never downloads or replaces code.
+	 * Asks the root-owned updater to install the newest release: an empty
+	 * run-now file, which devotion-update.path watches. The server names nothing:
+	 * the updater takes the repository from a root-owned file and the version
+	 * from GitHub, so a server that was broken into can't choose what is
+	 * installed. The tag the page shows is checked only to refuse nonsense; the
+	 * updater installs whatever is newest (normally that same release).
 	 */
 	async requestInstall(tag) {
 		if (!this.canInstall()) throw new UpdateError('This server was not installed from a release, so it cannot update itself. Update the checkout instead.', 400);
 		if (!TAG_RE.test(tag)) throw new UpdateError('Not a release tag.', 400);
-		// Second line: the optional GitHub token, which the updater needs to
-		// download from a private repository.
-		const token = this.settings.get('github_token');
-		await writeFile(this.config.updateRequestFile, tag + '\n' + (/^[A-Za-z0-9_]+$/.test(token) ? token + '\n' : ''), { mode: 0o600 });
+		await mkdir(this.config.updateConfigDir, { recursive: true });
+		await writeFile(path.join(this.config.updateConfigDir, 'run-now'), '', { mode: 0o640 });
 	}
 }

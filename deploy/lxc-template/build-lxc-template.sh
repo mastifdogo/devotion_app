@@ -21,10 +21,10 @@ APP_USER_UID=990 # fixed, so a host directory can be chown'ed for it (100000 + t
 #   curl, jq      the updater downloads releases with them
 #   smbclient     writes the archive to a network share without mounting it
 PACKAGES=(systemd-sysv dbus login iproute2 iputils-ping ifupdown isc-dhcp-client openssh-server ca-certificates curl jq lame smbclient less nano procps tzdata)
-UNITS=("$APP-firstboot.service" "$APP.service" "$APP-update.path")
+UNITS=("$APP-firstboot.service" "$APP.service" "$APP-update.path" "$APP-update.timer")
 # Files that must exist in the finished image; the build fails if one is missing.
 REQUIRE=(usr/bin/login sbin/init usr/bin/lame usr/bin/jq usr/bin/curl usr/bin/smbclient "usr/local/bin/$APP" "usr/local/sbin/$APP-firstboot" "usr/local/sbin/$APP-update"
-	"opt/$APP/current/node/bin/node" "opt/$APP/current/server/src/main.js" "etc/$APP/$APP.env" opt/piper/piper
+	"opt/$APP/current/node/bin/node" "opt/$APP/current/server/src/main.js" "etc/$APP/$APP.env" "etc/$APP/update-repo" opt/piper/piper
 	"usr/local/share/$APP/voices/en_US-lessac-medium.onnx")
 
 SUITE=trixie # Debian 13
@@ -109,7 +109,9 @@ cat >"$work/customize.sh" <<CUSTOMIZE
 set -eu
 root=\$1
 in_root() { chroot "\$root" env DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin "\$@"; }
-need() { [ -e "\$root/\$1" ] || { echo "the image is missing /\$1" >&2; exit 1; }; }
+# Checked from inside the image: a path through an absolute link would otherwise
+# be followed on the build machine.
+need() { chroot "\$root" test -e "/\$1" || { echo "the image is missing /\$1" >&2; exit 1; }; }
 
 mkdir -p "\$root/opt/$APP-release"
 cp -R "$stage/." "\$root/opt/$APP-release/"
@@ -154,8 +156,11 @@ in_root runuser -u $APP -- sh -c 'cd /tmp && rm -rf pv && mkdir pv && printf "Ve
 	|| { echo "the voice engine does not write one file per line in the image" >&2; exit 1; }
 in_root runuser -u $APP -- smbclient --version
 echo "voice engine check: ok"
-# The server must not have left a database behind while being checked.
-[ -z "\$(ls -A "\$root/var/lib/$APP")" ] || { echo "/var/lib/$APP is not empty" >&2; exit 1; }
+# The server must not have left a database behind while being checked: only
+# the updater's two (empty) directories belong there.
+[ -z "\$(ls -A "\$root/var/lib/$APP" | grep -vx -e update-config -e update-status)" ] || { echo "/var/lib/$APP is not empty" >&2; exit 1; }
+[ -z "\$(find "\$root/var/lib/$APP/update-config" "\$root/var/lib/$APP/update-status" -mindepth 1)" ] || { echo "the updater's directories are not empty" >&2; exit 1; }
+[ "\$(in_root stat -c %U /var/lib/$APP/update-config)" = $APP ] || { echo "update-config is not the server's" >&2; exit 1; }
 
 # Nothing that must be unique per container, and no caches.
 rm -f "\$root"/etc/ssh/ssh_host_*

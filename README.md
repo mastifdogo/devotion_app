@@ -23,9 +23,12 @@ Gmail ──(OAuth, read-only)──▶ server ──▶ Claude: email → entri
 ## Set up the server on Proxmox
 
 1. On the Proxmox host, download the template from the
-   [latest release](https://github.com/mastifdogo/devotion_app/releases/latest)
-   (the release notes give the exact `wget` and checksum lines), or use
-   *CT Templates → Download from URL* in the web interface.
+   [LXC template release](https://github.com/mastifdogo/devotion_app/releases/tag/lxc-template)
+   (its notes give the exact `wget` and checksum lines, and its link never
+   changes), or use *CT Templates → Download from URL* in the web interface.
+   The template is rebuilt only now and then; a new container installs the
+   newest release by itself on its first start, so it must be able to reach
+   github.com.
 2. *Create CT* from it: **Unprivileged**, **Nesting on** (Options → Features),
    1 GB memory, 8 GB disk. Start it.
 3. Open `http://<container-address>:8787/` in a browser. The start page
@@ -293,30 +296,60 @@ shows it, with *Start over*.
 
 ## Updates
 
-Nothing checks for updates on its own. Both buttons ask GitHub for this
-repository's latest release only when pressed.
-
-- **Server**: admin page → *Updates* → *Check for updates* → *Install*. A
-  root-owned updater in the container downloads that release, verifies it
-  against the release's `SHA256SUMS`, installs it and restarts the server.
-  From the admin page only the installed version or a newer one can be
-  installed; to go back to an older release, run `devotion-update v1.2.3` as
-  root in the container.
+- **Server**: admin page → *Updates* → *Check for updates* → *Install*. The
+  server itself runs unprivileged and installs nothing: it writes an empty
+  request file (`/var/lib/devotion/update-config/run-now`), and a root-owned
+  updater in the container (`devotion-update`, started by
+  `devotion-update.path`) does the rest. It finds the newest release through
+  github.com's `releases/latest` redirect (no API call, so no hourly limit),
+  downloads it with `SHA256SUMS` into a root-only cache and checks it, copies
+  the database aside, installs the release with its own installer, and checks
+  that the server answers within a minute; if it doesn't, the release before
+  and the database copy are put back. It writes what happened to
+  `/var/lib/devotion/update-status/status.json`; the log is
+  `journalctl -u devotion-update`. Releases come from the repository named in
+  `/etc/devotion/update-repo` (root's; set `DEVOTION_UPDATE_REPO=owner/name`
+  when running `deploy/install.sh` for a fork). To install one particular
+  release, also an older one, run `devotion-update v1.2.3` as root in the
+  container.
+- **Automatic updates**: off. `devotion-update.timer` starts the updater every
+  night (and five minutes after boot), and it installs a new release only if
+  `/var/lib/devotion/update-config/auto` holds the word `on`, at most once in
+  20 hours. The admin page has no switch for it yet; as root in the container:
+  `echo on > /var/lib/devotion/update-config/auto && chown devotion: /var/lib/devotion/update-config/auto`.
+- **New container**: first boot asks the updater for the newest release, so a
+  container made from an older template catches up on its own.
 - **App**: Settings → *Check for updates* → *Download and install*. The
   download is opened only if it is this app (Android then checks that it is
   signed with the same key).
 
-If the repository is private, save a GitHub token (read access to this
-repository) on the admin page and in the app's settings.
+The admin page's *Check for updates* asks GitHub's API, with the GitHub token
+saved there if there is one. The updater uses public download links only, so
+installing from the admin page needs a public repository. (The Android app's own update
+check can still use a token saved in its settings.)
 
 ### Publishing a release
 
+Push the work to `main`, wait for CI (it builds the template on every push),
+then run the *Release* workflow on `main` with the tag:
+
 ```sh
-git tag v1.2.3 && git push origin v1.2.3
+gh api -X POST repos/mastifdogo/devotion_app/actions/workflows/release.yml/dispatches \
+  -f ref=main -f 'inputs[tag]=v1.2.3'
 ```
 
-or run the *Release* workflow from the Actions tab. It publishes the server
-tarball, the Proxmox template, the APK and `SHA256SUMS`.
+(or Actions → Release → Run workflow). Where neither a tag push nor a
+dispatch is possible, push a branch named after the release, pointing at a
+commit on `main`: `git push origin origin/main:refs/heads/release/v1.2.3`
+(`release-template/v1.2.3` to rebuild the template too). The workflow
+creates the tag and the release and deletes the branch.
+
+It publishes the server tarball, the APK and `SHA256SUMS`. A release that
+raises the middle number (v0.5.3 → v0.6.0) also rebuilds the Proxmox
+template into the fixed `lxc-template` release
+(`debian-13-devotion_amd64.tar.zst`, never marked latest); fixes don't. Tick
+*Rebuild the LXC template* for a fix that changes the image itself. A re-run
+with the same tag replaces the assets.
 
 Android only installs an update over an app signed with the same key. Create
 a keystore once and store it as repository secrets (names are listed at the

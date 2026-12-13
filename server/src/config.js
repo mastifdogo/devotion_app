@@ -27,8 +27,10 @@ export function loadConfig(env = process.env) {
 		// password is chosen in the browser on the first visit.
 		adminPassword: env.ADMIN_PASSWORD || '',
 		githubRepo: env.GITHUB_REPO || 'mastifdogo/devotion_app',
-		// Set by the packaged install; without it "install update" is not offered.
-		updateRequestFile: env.UPDATE_REQUEST_FILE || '',
+		// Set by the packaged install: the directory where the server asks the root
+		// updater for an update (it writes run-now there). Without it "install
+		// update" is not offered.
+		updateConfigDir: env.UPDATE_CONFIG_DIR || '',
 		env,
 	};
 }

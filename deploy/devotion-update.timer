@@ -1,0 +1,14 @@
+# /etc/systemd/system/devotion-update.timer: gives automatic updates their
+# chance. The updater itself decides whether one is due (switched on, and no
+# automatic check in the last 20 hours); while they are off it does nothing.
+[Unit]
+Description=Check whether an automatic Devotion update is due
+
+[Timer]
+OnBootSec=5min
+OnCalendar=*-*-* 03:00
+RandomizedDelaySec=1h
+Persistent=true
+
+[Install]
+WantedBy=timers.target

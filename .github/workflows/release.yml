@@ -1,15 +1,31 @@
-# Tests, builds and publishes a GitHub Release. The server's and the Android
-# app's "Check for updates" buttons look at these releases.
+# Tests, builds and publishes a GitHub Release. The server's updater and the
+# Android app's "Check for updates" look at these releases.
 #
-# Run it by pushing a version tag (git tag v1.2.3 && git push origin v1.2.3),
-# or from the Actions tab: Release → Run workflow → enter a tag (it is created
-# on the selected branch's latest commit).
+# Run it from the Actions tab (Release → Run workflow → a tag such as v1.2.3;
+# the tag is created on the selected branch's latest commit), through the API
+#   gh api -X POST repos/OWNER/REPO/actions/workflows/release.yml/dispatches \
+#     -f ref=main -f 'inputs[tag]=v1.2.3'
+# by pushing a tag (git tag v1.2.3 && git push origin v1.2.3), or by pushing a
+# branch release/v1.2.3 (release-template/v1.2.3 to rebuild the template too)
+# that points at a commit on main: the workflow takes the tag from its name and
+# deletes the branch when done.
 #
 # Release assets:
 #   devotion-<tag>-linux-amd64.tar.gz        the server, its Node.js and deploy scripts
-#   debian-13-devotion_<tag>_amd64.tar.zst   Proxmox CT template
 #   devotion-<tag>.apk                       the Android app
 #   SHA256SUMS
+#
+# There is no pages-only release: the web pages are part of the server
+# (server/src/*.html) and every release also carries the Android app, so every
+# release is a full one.
+#
+# The CT template is NOT rebuilt for every release. It lives in one fixed
+# release, `lxc-template`, as debian-13-devotion_amd64.tar.zst, so its download
+# link never changes, and a container made from it installs the newest release
+# on first boot (deploy/devotion-update.sh). It is rebuilt when a release raises
+# the middle (or first) number (v0.5.3 -> v0.6.0), not for fixes or
+# pre-releases; tick "Rebuild the LXC template" (or push release-template/…)
+# for a fix that changes the image itself.
 #
 # Repository secrets for the Android app (Settings → Secrets → Actions). An
 # update only installs over an app signed with the same key, so set these
@@ -22,12 +38,18 @@ name: Release
 on:
   push:
     tags: ['v*']
+    branches: ['release/v*', 'release-template/v*']
   workflow_dispatch:
     inputs:
       tag:
         description: 'Release tag to create, e.g. v1.2.3 (a tag with a suffix, such as v1.2.3-rc.1, is published as a pre-release)'
         required: true
         type: string
+      template:
+        description: 'Rebuild the LXC template even if this release does not raise the middle number (it is rebuilt automatically when it does)'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write # create the release and upload assets
@@ -41,14 +63,38 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
-      VERSION: ${{ inputs.tag || github.ref_name }}
       SUITE: trixie # the Debian release the template is built on
+      TEMPLATE_TAG: lxc-template
     steps:
       - uses: actions/checkout@v4
         with:
           # The token that may publish is given to the publishing step alone, not left in
           # .git/config for the tests, the build tools and everything they download to find.
           persist-credentials: false
+
+      - name: Work out the tag
+        # From the form, the pushed tag, or the name of a pushed release branch.
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          case "$GITHUB_REF" in
+            refs/heads/release/*) version=${GITHUB_REF#refs/heads/release/} ;;
+            refs/heads/release-template/*) version=${GITHUB_REF#refs/heads/release-template/} ;;
+            *) version=${INPUT_TAG:-$GITHUB_REF_NAME} ;;
+          esac
+          echo "Releasing $version from $GITHUB_REF at $GITHUB_SHA"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          if [[ "$GITHUB_REF" == refs/heads/release* ]]; then
+            # Only what is already on main is released this way.
+            default=$(gh api "repos/$GITHUB_REPOSITORY" --jq .default_branch)
+            where=$(gh api "repos/$GITHUB_REPOSITORY/compare/$default...$GITHUB_SHA" --jq .status)
+            if [ "$where" != identical ] && [ "$where" != behind ]; then
+              echo "::error::$GITHUB_REF_NAME points at a commit that is not on $default ($where). Push the work to $default first."
+              exit 1
+            fi
+          fi
 
       - name: Check the tag
         run: |
@@ -66,6 +112,37 @@ jobs:
           # Android needs a version code of at least 1 (v0.0.0 would give 0).
           echo "APP_VERSION_CODE=$(( code < 1 ? 1 : code ))" >> "$GITHUB_ENV"
 
+      - name: Find the release before this one
+        # The newest earlier vX.Y.Z tag (pre-releases don't count), or nothing.
+        run: |
+          set -euo pipefail
+          prev=$(git ls-remote --tags --refs origin 'v*' | sed 's|.*refs/tags/||' \
+            | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | grep -vxF "$VERSION" | sort -V | tail -n 1 || true)
+          echo "Release before this one: ${prev:-none}"
+          echo "PREV=$prev" >> "$GITHUB_ENV"
+
+      - name: Decide whether to rebuild the LXC template
+        id: template
+        # When asked, or when this release raises the middle (or first) number
+        # over the release before it. Pre-releases only when asked.
+        env:
+          ASKED: ${{ (inputs.template || startsWith(github.ref, 'refs/heads/release-template/')) && 'true' || 'false' }}
+        run: |
+          set -euo pipefail
+          build=$ASKED
+          if [ "$build" != true ] && [[ "$VERSION" != *-* ]]; then
+            if [ -z "$PREV" ]; then
+              build=true
+            else
+              minor() { echo "$1" | sed -E 's/^v([0-9]+)\.([0-9]+)\..*/\1 \2/'; }
+              read -r nmaj nmin < <(minor "$VERSION")
+              read -r pmaj pmin < <(minor "$PREV")
+              if (( nmaj > pmaj || (nmaj == pmaj && nmin > pmin) )); then build=true; fi
+            fi
+          fi
+          echo "Rebuild the LXC template: $build"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -76,6 +153,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
 
       - name: Install image build tools
+        if: steps.template.outputs.build == 'true'
         timeout-minutes: 10
         run: deploy/lxc-template/ci-install-build-tools.sh "$SUITE"
 
@@ -86,18 +164,26 @@ jobs:
         run: make release VERSION="$VERSION"
 
       - name: Build the LXC template
+        if: steps.template.outputs.build == 'true'
         run: |
-          sudo deploy/lxc-template/build-lxc-template.sh --suite "$SUITE" --version "$VERSION" \
+          set -euo pipefail
+          mkdir -p dist/template
+          sudo deploy/lxc-template/build-lxc-template.sh --suite "$SUITE" --version "$VERSION" --out dist/template \
             --release "dist/devotion-$VERSION-linux-amd64.tar.gz"
           sudo chown -R "$(id -u):$(id -g)" dist
-
-      - name: Check the template
-        # Catches an image nobody could log in to, or one with shared secrets,
-        # before it is published.
-        run: |
+          # Catches an image nobody could log in to, or one with shared secrets,
+          # before it is published.
           pip install --quiet zstandard
-          python3 deploy/lxc-template/check-template.py dist/debian-*-devotion_"$VERSION"_amd64.tar.zst \
-            --require usr/local/bin/devotion --require opt/piper/piper
+          python3 deploy/lxc-template/check-template.py dist/template/debian-*-devotion_"$VERSION"_amd64.tar.zst \
+            --require usr/local/bin/devotion --require opt/piper/piper --require usr/local/sbin/devotion-update
+          # The same file name every time, so its download URL never changes.
+          cd dist/template
+          built=$(ls ./debian-*-devotion_"$VERSION"_amd64.tar.zst)
+          stable=$(basename "$built" | sed "s/_${VERSION}_/_/")
+          mv "$built" "$stable"
+          sha256sum -- "$stable" > SHA256SUMS
+          cat SHA256SUMS
+          echo "TEMPLATE_FILE=$stable" >> "$GITHUB_ENV"
 
       - name: Build the Android app
         working-directory: android
@@ -123,14 +209,12 @@ jobs:
       - name: Checksums
         run: |
           cd dist
-          sha256sum devotion-"$VERSION"-linux-amd64.tar.gz debian-*-devotion_"$VERSION"_amd64.tar.zst devotion-"$VERSION".apk > SHA256SUMS
+          sha256sum devotion-"$VERSION"-linux-amd64.tar.gz devotion-"$VERSION".apk > SHA256SUMS
           cat SHA256SUMS
 
       - name: Release notes
         run: |
-          base="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$VERSION"
-          tpl=$(cd dist && ls debian-*-devotion_"$VERSION"_amd64.tar.zst)
-          sum=$(awk -v f="$tpl" '$2 == f { print $1 }' dist/SHA256SUMS)
+          tpl="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TEMPLATE_TAG"
           signing=""
           if [ "$APK_SIGNING" = throwaway ]; then
             signing="This APK is signed with a one-off key: uninstall an earlier version before installing it."
@@ -138,22 +222,16 @@ jobs:
           cat > notes.md <<EOF
           ## Already running Devotion?
 
-          Server: admin page → **Updates** → *Check for updates* → *Install*.
+          Server: admin page → **Updates** → *Check for updates* → *Install*. The server
+          then asks its updater, which installs the newest release, checks it starts, and
+          puts the version before back if it doesn't (\`journalctl -u devotion-update\`).
           Android app: **Settings** → *Check for updates*. $signing
 
           ## New server: Proxmox LXC template
 
-          On the Proxmox host (as root):
-
-          \`\`\`sh
-          wget -P /var/lib/vz/template/cache $base/$tpl
-          echo "$sum  /var/lib/vz/template/cache/$tpl" | sha256sum -c
-          \`\`\`
-
-          Create an unprivileged container from it with **nesting** on and 1 GB of
-          memory, start it, and open \`http://<container-ip>:8787/\` in a browser.
-          The address is also shown on the container's console. Everything is set
-          up on that page; you choose the admin password on the first visit.
+          The container template is not rebuilt for every release: download it from
+          [the LXC template release]($tpl). A container made from it installs this
+          release (or whatever is newest) on its first boot, so it needs to reach github.com.
 
           ## Android app
 
@@ -165,7 +243,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          assets=(dist/devotion-"$VERSION"-linux-amd64.tar.gz dist/debian-*-devotion_"$VERSION"_amd64.tar.zst dist/devotion-"$VERSION".apk dist/SHA256SUMS)
+          assets=(dist/devotion-"$VERSION"-linux-amd64.tar.gz dist/devotion-"$VERSION".apk dist/SHA256SUMS)
           if gh release view "$VERSION" >/dev/null 2>&1; then
             # A re-run: replace the assets, keep the release.
             gh release upload "$VERSION" "${assets[@]}" --clobber
@@ -176,3 +254,51 @@ jobs:
             gh release create "$VERSION" "${assets[@]}" \
               --title "Devotion $VERSION" --notes-file notes.md --target "$GITHUB_SHA" "${prerelease[@]}"
           fi
+
+      - name: Publish the LXC template
+        # Into the fixed `lxc-template` release, which must never become the
+        # "latest" release: the updater and the Android app install whatever that one is.
+        if: steps.template.outputs.build == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$TEMPLATE_TAG/$TEMPLATE_FILE"
+          sum=$(awk '{ print $1 }' dist/template/SHA256SUMS)
+          cat > template-notes.md <<NOTES
+          ## Proxmox LXC template (Debian 13)
+
+          This file keeps the same name and URL from one release to the next. It was last
+          built with Devotion $VERSION on $(date -u +%Y-%m-%d); a container made from it installs
+          the latest release on its first boot (the admin page's **Updates** tab shows the version).
+
+          On the Proxmox host (as root):
+
+          \`\`\`sh
+          wget -O /var/lib/vz/template/cache/$TEMPLATE_FILE $url
+          echo "$sum  /var/lib/vz/template/cache/$TEMPLATE_FILE" | sha256sum -c
+          \`\`\`
+
+          Or **local → CT Templates → Download from URL** with \`$url\`, hash algorithm
+          **SHA-256** and checksum \`$sum\`.
+
+          Create an unprivileged container from it with **nesting** on and 1 GB of memory,
+          start it, and open \`http://<container-ip>:8787/\`. The address is also shown on
+          the container's console. Everything is set up on that page; you choose the admin
+          password on the first visit.
+          NOTES
+          assets=(dist/template/"$TEMPLATE_FILE" dist/template/SHA256SUMS)
+          if gh release view "$TEMPLATE_TAG" >/dev/null 2>&1; then
+            gh release upload "$TEMPLATE_TAG" "${assets[@]}" --clobber
+            gh release edit "$TEMPLATE_TAG" --notes-file template-notes.md --latest=false --title "Devotion LXC template"
+          else
+            gh release create "$TEMPLATE_TAG" "${assets[@]}" --latest=false \
+              --title "Devotion LXC template" --notes-file template-notes.md --target "$GITHUB_SHA"
+          fi
+
+      - name: Delete the release branch
+        # Whether it worked or not: pushing the same branch again then starts
+        # a new run (a re-run replaces the assets).
+        if: always() && startsWith(github.ref, 'refs/heads/release')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$GITHUB_REF_NAME" || true

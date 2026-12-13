@@ -29,7 +29,7 @@ const quiet = { info() {}, error() {} };
 async function setup(t, { extractResult, github, m1 } = {}) {
 	const dir = mkdtempSync(path.join(tmpdir(), 'devotion-test-'));
 	const audioDir = path.join(dir, 'audio');
-	const config = { version: '1.0.0', port: 0, dataDir: dir, adminPassword: '', githubRepo: 'o/r', updateRequestFile: path.join(dir, 'update-request'), env: {} };
+	const config = { version: '1.0.0', port: 0, dataDir: dir, adminPassword: '', githubRepo: 'o/r', updateConfigDir: path.join(dir, 'update-config'), env: {} };
 	const db = openDb(dir);
 	const settings = new Settings(db, {});
 	const calls = { google: [], claude: [], run: [], github: [], smb: [], web: [], speech: [] };
@@ -649,7 +649,8 @@ test('update check: newer release, rate limit, missing release, install request'
 
 	assert.equal((await call('/admin/api/update/install', { body: { tag: 'v1.1.0; reboot' } })).status, 400);
 	assert.equal((await call('/admin/api/update/install', { body: { tag: 'v1.1.0' } })).status, 202);
-	assert.equal(readFileSync(config.updateRequestFile, 'utf8'), 'v1.1.0\nghp_abc123\n');
+	// Only an empty request: the root updater decides what to install, and never sees the token.
+	assert.equal(readFileSync(path.join(config.updateConfigDir, 'run-now'), 'utf8'), '');
 });
 
 test('profiles, and notes and highlights kept per profile', async (t) => {

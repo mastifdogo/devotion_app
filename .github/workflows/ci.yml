@@ -28,6 +28,20 @@ jobs:
           node-version: ${{ matrix.node }}
       - run: make test
 
+  updater:
+    # deploy/devotion-update.sh against this repository's real releases, in a
+    # scratch directory: install, up to date, rollback, bad checksum, auto.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Shell scripts
+        run: |
+          shellcheck --severity=warning -s sh deploy/*.sh deploy/lxc-template/devotion-firstboot.sh
+          shellcheck --severity=warning deploy/lxc-template/build-lxc-template.sh deploy/lxc-template/ci-install-build-tools.sh
+      - name: Updater against the real releases
+        run: sh deploy/test-update.sh
+
   smb-archive:
     # The archive against a real SMB server, since smbclient's output is parsed.
     runs-on: ubuntu-latest
@@ -148,5 +162,5 @@ jobs:
         run: |
           pip install --quiet zstandard
           python3 deploy/lxc-template/check-template.py dist/debian-*-devotion_"$VERSION"_amd64.tar.zst \
-            --require usr/local/bin/devotion --require opt/piper/piper
+            --require usr/local/bin/devotion --require opt/piper/piper --require usr/local/sbin/devotion-update
           ls -lh dist

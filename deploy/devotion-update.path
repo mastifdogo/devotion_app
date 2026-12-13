@@ -1,11 +1,12 @@
-# /etc/systemd/system/devotion-update.path
-# The web page's "Install" button writes this file; that starts the updater.
+# /etc/systemd/system/devotion-update.path: starts the updater the moment the
+# server writes its request file (the admin page's Install button, or first
+# boot asking for the newest release).
 [Unit]
-Description=Watch for an update requested from the Devotion admin page
+Description=Run a Devotion update when the server asks for one
 
 [Path]
-PathExists=/var/lib/devotion/update-request
+PathExists=/var/lib/devotion/update-config/run-now
 Unit=devotion-update.service
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=paths.target

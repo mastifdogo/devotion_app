@@ -2,7 +2,8 @@
 # First boot of a container made from the template. Installed as
 # /usr/local/sbin/devotion-firstboot and run once by devotion-firstboot.service,
 # before devotion.service. It gives the container its own SSH host keys, checks
-# the data directory, and puts the address of the setup page on the console.
+# the data directory, puts the address of the setup page on the console, and
+# asks the updater to install the newest release.
 # There is no password to make here: the admin password is chosen in the
 # browser on the first visit.
 # Safe to run again: it stops at once if the state file exists. Works without
@@ -48,8 +49,21 @@ cat >/etc/motd <<MOTD
   Logs:                journalctl -u $APP -f
   Data:                $DATA_DIR
   Forgot the admin password:  $APP reset-admin-password
+  Updates:             journalctl -u $APP-update   (status: $DATA_DIR/update-status/status.json)
 
 MOTD
+
+# The template may be months old: ask the updater for the newest release now.
+# devotion-update.path starts it as soon as the file appears; it waits for the
+# network, and the admin page's Updates tab shows the version afterwards.
+# A data directory mounted from the host hides the ones the image has: make them.
+UPDATE_DIR=$DATA_DIR/update-config
+install -d -m 0750 -o "$APP" -g "$APP" "$UPDATE_DIR" 2>/dev/null || true
+install -d -m 0750 -o root -g "$APP" "$DATA_DIR/update-status" 2>/dev/null || true
+if [ -d "$UPDATE_DIR" ]; then
+	log "asking the updater to install the newest release"
+	runuser -u "$APP" -- touch "$UPDATE_DIR/run-now" || true
+fi
 
 # Last, so a run that failed part-way is tried again at the next boot.
 date -u +%Y-%m-%dT%H:%M:%SZ >"$STATE"

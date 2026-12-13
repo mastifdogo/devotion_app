@@ -6,6 +6,8 @@
 #
 #   APP_UID=990     the service user's UID when it has to be created
 #   SKIP_PIPER=1    don't download the Piper voice engine (audio then needs an API)
+#   DEVOTION_UPDATE_REPO=owner/name   where the updater takes releases from
+#                   (default: this repository; set it once for a fork)
 set -eu
 
 APP=devotion
@@ -46,9 +48,23 @@ install -d -m 0750 -o "$APP" -g "$APP" "/var/lib/$APP"
 install -d -m 0750 -o root -g "$APP" "/etc/$APP"
 install -m 0755 "$src/deploy/devotion-cli.sh" "/usr/local/bin/$APP"
 install -m 0755 "$src/deploy/devotion-update.sh" "/usr/local/sbin/$APP-update"
-for unit in "$APP.service" "$APP-update.service" "$APP-update.path"; do
+for unit in "$APP.service" "$APP-update.service" "$APP-update.path" "$APP-update.timer"; do
 	install -m 0644 "$src/deploy/$unit" "/etc/systemd/system/$unit"
 done
+
+# The updater (deploy/devotion-update.sh). The server only asks, in a directory
+# it owns; the updater reports back in one the server can only read; downloads
+# and the copy kept for going back are root's alone. Where releases come from
+# is root's file, never something the server wrote.
+install -d -m 0750 -o "$APP" -g "$APP" "/var/lib/$APP/update-config"
+install -d -m 0750 -o root -g "$APP" "/var/lib/$APP/update-status"
+install -d -m 0700 -o root -g root "/var/cache/$APP-update"
+if [ -n "${DEVOTION_UPDATE_REPO:-}" ] || [ ! -s "/etc/$APP/update-repo" ]; then
+	repo=${DEVOTION_UPDATE_REPO:-mastifdogo/devotion_app}
+	echo "$repo" | grep -Eqx '[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}' || die "DEVOTION_UPDATE_REPO is not owner/name"
+	echo "$repo" >"/etc/$APP/update-repo"
+	chmod 0644 "/etc/$APP/update-repo"
+fi
 
 # Settings that are not secret. Everything else is set in the web page and
 # kept in the database; an existing file is left alone.
@@ -56,13 +72,18 @@ if [ ! -f "/etc/$APP/$APP.env" ]; then
 	cat >"/etc/$APP/$APP.env" <<ENV
 PORT=8787
 DATA_DIR=/var/lib/$APP
-UPDATE_REQUEST_FILE=/var/lib/$APP/update-request
-GITHUB_REPO=mastifdogo/devotion_app
+UPDATE_CONFIG_DIR=/var/lib/$APP/update-config
+GITHUB_REPO=$(cat "/etc/$APP/update-repo")
 PIPER_BIN=/opt/piper/piper
 PIPER_MODEL=$VOICE_DIR/$VOICE.onnx
 ENV
 	chown root:"$APP" "/etc/$APP/$APP.env"
 	chmod 0640 "/etc/$APP/$APP.env"
+fi
+# Servers before 0.6 named one request file; the server now asks in update-config.
+if ! grep -q '^UPDATE_CONFIG_DIR=' "/etc/$APP/$APP.env"; then
+	sed -i '/^UPDATE_REQUEST_FILE=/d' "/etc/$APP/$APP.env"
+	echo "UPDATE_CONFIG_DIR=/var/lib/$APP/update-config" >>"/etc/$APP/$APP.env"
 fi
 
 # Piper: the voice that reads the entries aloud, running on this machine.
@@ -87,8 +108,13 @@ fi
 
 if [ -d /run/systemd/system ]; then
 	systemctl daemon-reload
-	systemctl enable --now "$APP-update.path" >/dev/null 2>&1
+	# reenable: an older path unit was wanted by multi-user.target, this one by paths.target.
+	systemctl reenable "$APP-update.path" "$APP-update.timer" >/dev/null 2>&1
+	systemctl start "$APP-update.path" "$APP-update.timer"
 	systemctl enable "$APP.service" >/dev/null 2>&1
 	systemctl restart "$APP.service"
+else
+	# In the template's image (no systemd running): enabled for the container's first start.
+	systemctl enable "$APP-update.path" "$APP-update.timer" "$APP.service" >/dev/null 2>&1 || true
 fi
 echo "install: $APP $version installed"
