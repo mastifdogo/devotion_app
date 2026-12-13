@@ -34,22 +34,20 @@ async function setup(t, { minor, secure } = {}) {
 		await srv.close();
 		rmSync(dir, { recursive: true, force: true });
 	});
-	const useNfs = (extra = {}) => settings.applyForm({ backup_target: 'nfs', backup_nfs_server: '127.0.0.1', backup_nfs_export: '/mnt/tank/backups', backup_nfs_folder: 'devotion/nightly', backup_nfs_uid: '3000', backup_nfs_gid: '3001', ...extra });
+	const useNfs = (extra = {}) => settings.applyForm({ backup_nfs_server: '127.0.0.1', backup_nfs_export: '/mnt/tank/backups', backup_nfs_folder: 'devotion/nightly', backup_nfs_uid: '3000', backup_nfs_gid: '3001', ...extra });
 	return { dir, exp, data, db, settings, srv, backups, exits, useNfs };
 }
 
 test('NFS: settings are checked', async (t) => {
 	const { settings, backups, useNfs } = await setup(t);
-	assert.equal(backups.target(), 'smb');
+	assert.equal(backups.configured(), false);
 	useNfs({ backup_nfs_export: '/mnt/tank/backups/' });
-	assert.equal(backups.target(), 'nfs');
 	assert.equal(settings.get('backup_nfs_export'), '/mnt/tank/backups');
 	assert.equal(backups.nfsLabel(), '127.0.0.1:/mnt/tank/backups/devotion/nightly');
 	assert.deepEqual(backups.nfsTarget(), { server: '127.0.0.1', export: '/mnt/tank/backups', uid: 3000, gid: 3001 });
 	assert.equal(backups.configured(), true);
 	// Bad values are not saved; the good ones stay.
-	settings.applyForm({ backup_target: 'ftp', backup_nfs_server: 'bad host!', backup_nfs_export: 'tank/backups', backup_nfs_uid: '-1', backup_nfs_gid: '1.5' });
-	assert.equal(settings.get('backup_target'), 'nfs');
+	settings.applyForm({ backup_nfs_server: 'bad host!', backup_nfs_export: 'tank/backups', backup_nfs_uid: '-1', backup_nfs_gid: '1.5' });
 	assert.equal(settings.get('backup_nfs_server'), '127.0.0.1');
 	assert.equal(settings.get('backup_nfs_export'), '/mnt/tank/backups');
 	assert.equal(settings.get('backup_nfs_uid'), '3000');
@@ -57,10 +55,7 @@ test('NFS: settings are checked', async (t) => {
 	// The folder can't climb out of the export.
 	settings.applyForm({ backup_nfs_folder: '../../etc' });
 	assert.equal(backups.nfsLabel(), '127.0.0.1:/mnt/tank/backups/etc');
-	// Back to SMB: the SMB settings are used again.
-	settings.applyForm({ backup_target: 'smb' });
-	assert.equal(backups.configured(), false);
-	settings.applyForm({ backup_target: 'nfs', backup_nfs_server: '' });
+	settings.applyForm({ backup_nfs_server: '' });
 	assert.equal(backups.configured(), false);
 	await assert.rejects(backups.test(), /NFS server and the export path first/);
 });

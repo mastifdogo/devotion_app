@@ -51,23 +51,17 @@ export const DEFAULTS = {
 	smb_domain: '',
 	// Backups of the database to an SMB share (its own share settings) or an NFS export.
 	backup_times: '', // times of day; empty: only when started by hand
-	backup_keep: '14', // newest backups kept on the share
-	backup_target: 'smb', // smb or nfs
+	backup_keep: '14', // newest backups kept on the export
 	backup_nfs_server: '', // nas.local or an IP address
 	backup_nfs_export: '', // the export's path on the server, e.g. /mnt/tank/backups
 	backup_nfs_folder: 'devotion',
 	backup_nfs_uid: '990', // the ids the files are written as (a Mapall user on the NAS overrides them)
 	backup_nfs_gid: '990',
-	backup_smb_share: '',
-	backup_smb_folder: 'Devotion backups',
-	backup_smb_username: '',
-	backup_smb_password: '',
-	backup_smb_domain: '',
 	backup_last_slot: '', // the scheduled backup last done (managed by the server)
 };
 
 // Never sent back to the browser; the admin page only learns whether they are set.
-export const SECRET_KEYS = new Set(['google_client_secret', 'google_refresh_token', 'anthropic_api_key', 'tts_openai_key', 'github_token', 'smb_password', 'backup_smb_password', 'tts_local_key']);
+export const SECRET_KEYS = new Set(['google_client_secret', 'google_refresh_token', 'anthropic_api_key', 'tts_openai_key', 'github_token', 'smb_password', 'tts_local_key']);
 // Managed by the server itself, not by the settings form.
 // piper_bin and piper_model say which program this server runs and with which file: they
 // belong to whoever installed it (the environment), never to a request from a browser.
@@ -124,7 +118,6 @@ export class Settings {
 				continue;
 			}
 			if (key === 'backup_keep' && !/^[1-9]\d{0,2}$/.test(v)) continue;
-			if (key === 'backup_target' && !['smb', 'nfs'].includes(v)) continue;
 			if (key === 'backup_nfs_server' && v !== '' && !/^[A-Za-z0-9._-]{1,253}$|^[0-9A-Fa-f:.]{2,45}$/.test(v)) continue;
 			if (key === 'backup_nfs_export') {
 				if (v !== '' && (!v.startsWith('/') || v.length > 1000 || /[\x00-\x1f]/.test(v))) continue;
@@ -144,8 +137,8 @@ export class Settings {
 			if (key === 'tts_rate' && !['slow', 'normal', 'fast'].includes(v)) continue;
 			if (key === 'archive_days' && !/^[1-9]\d{0,3}$/.test(v)) continue;
 			// A share is //server/share; anything else would be handed to smbclient as options.
-			if ((key === 'smb_share' || key === 'backup_smb_share') && v !== '' && !/^\/\/[A-Za-z0-9._-]+\/[^\/\\"';|&<>`$\n]+$/.test(v.replace(/\\/g, '/'))) continue;
-			if (key === 'smb_share' || key === 'backup_smb_share') { this.set(key, v.replace(/\\/g, '/')); continue; }
+			if (key === 'smb_share' && v !== '' && !/^\/\/[A-Za-z0-9._-]+\/[^\/\\"';|&<>`$\n]+$/.test(v.replace(/\\/g, '/'))) continue;
+			if (key === 'smb_share') { this.set(key, v.replace(/\\/g, '/')); continue; }
 			this.set(key, v);
 		}
 	}

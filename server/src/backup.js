@@ -1,8 +1,7 @@
-// Backups of the server's database to an SMB share or an NFS export: on a
-// schedule (times of day, like the mail check) or from the admin page,
-// keeping the newest few. An SMB share is reached with smbclient, an NFS
-// export with the server's own NFSv4.2 client (nfs.js); neither mounts
-// anything, so both work in an unprivileged container.
+// Backups of the server's database to an NFS export: on a schedule (times
+// of day, like the mail check) or from the admin page, keeping the newest
+// few. The export is reached with the server's own NFSv4.2 client (nfs.js),
+// which mounts nothing, so it works in an unprivileged container.
 // The database holds the entries, profiles, highlights and comments, and the
 // settings (including the Gmail and API keys), so the backup is everything
 // needed to rebuild a server; audio, voices, Bibles and wallpapers are made
@@ -18,13 +17,14 @@ import path from 'node:path';
 import { pipeline as streamPipeline } from 'node:stream/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { createGunzip, createGzip } from 'node:zlib';
-import { ArchiveError, explain, folderParts, mkdirs, runCapture, smbRun } from './archive.js';
+import { ArchiveError, folderParts } from './archive.js';
 import { now } from './db.js';
 import { NF4REG, usedReservedPort, withNfs } from './nfs.js';
 import { latestSlot, nextSlot, parseTimes } from './schedule.js';
 
-export const PREFIX = 'backup_smb_';
 const NFS = 'backup_nfs_';
+// Settings of the SMB backups this server no longer makes (removed at startup).
+const OLD_SMB = ['backup_target', 'backup_smb_share', 'backup_smb_folder', 'backup_smb_username', 'backup_smb_password', 'backup_smb_domain'];
 const NAME = /^devotion-(\d{4}-\d{2}-\d{2})_(\d{2})(\d{2})(\d{2})\.db\.gz$/;
 const RESTORE_FILE = 'devotion.db.restore';
 
@@ -32,18 +32,6 @@ const RESTORE_FILE = 'devotion.db.restore';
 export function backupName(date = new Date()) {
 	const iso = date.toISOString();
 	return `devotion-${iso.slice(0, 10)}_${iso.slice(11, 13)}${iso.slice(14, 16)}${iso.slice(17, 19)}.db.gz`;
-}
-
-/** The backups in an smbclient listing, newest first: [{ name, bytes, created_at }]. */
-export function parseListing(out) {
-	const found = [];
-	for (const line of String(out).split('\n')) {
-		const m = /^\s+(devotion-[\d_-]+\.db\.gz)\s+\w*\s+(\d+)\s/.exec(line);
-		const n = m && NAME.exec(m[1]);
-		if (!n) continue;
-		found.push({ name: m[1], bytes: Number(m[2]), created_at: `${n[1]}T${n[2]}:${n[3]}:${n[4]}Z` });
-	}
-	return found.sort((a, b) => b.name.localeCompare(a.name));
 }
 
 /** True when the file is an SQLite database with this server's tables and passes its own check. */
@@ -85,21 +73,30 @@ export function takePendingRestore(dataDir, log = console) {
 }
 
 export class Backups {
-	constructor({ db, settings, dataDir, runImpl = runCapture, exit = (code) => process.exit(code), log = console }) {
-		Object.assign(this, { db, settings, dataDir, run: runImpl, exit, log });
+	constructor({ db, settings, dataDir, exit = (code) => process.exit(code), log = console }) {
+		Object.assign(this, { db, settings, dataDir, exit, log });
 		this.running = false;
 		this.status = { last_run: null, last_error: null, last_file: null };
 		this.timer = null;
+		this.dropOldSmb();
 	}
 
-	/** 'smb' or 'nfs': where backups go. */
-	target() {
-		return this.settings.get('backup_target') === 'nfs' ? 'nfs' : 'smb';
+	/**
+	 * Backups used to go to an SMB share too. A server that backed up there
+	 * forgets those settings (the password included) and says so on the
+	 * Backup tab until an NFS export is set.
+	 */
+	dropOldSmb() {
+		const usedSmb = this.settings.get('backup_smb_share') !== '' && this.settings.get('backup_target') !== 'nfs';
+		for (const key of OLD_SMB) this.settings.set(key, '');
+		if (usedSmb) {
+			this.settings.set('backup_old_smb', '1');
+			this.log.info?.('backup: backups to an SMB share are no longer made; set an NFS export on the Backup tab');
+		}
 	}
 
 	configured() {
-		if (this.target() === 'nfs') return this.settings.get(NFS + 'server') !== '' && this.settings.get(NFS + 'export') !== '';
-		return this.settings.get(PREFIX + 'share') !== '';
+		return this.settings.get(NFS + 'server') !== '' && this.settings.get(NFS + 'export') !== '';
 	}
 
 	times() {
@@ -111,7 +108,7 @@ export class Backups {
 	}
 
 	folder() {
-		return folderParts(this.settings.get((this.target() === 'nfs' ? NFS : PREFIX) + 'folder'));
+		return folderParts(this.settings.get(NFS + 'folder'));
 	}
 
 	/** The export and the ids the files are written as (a Mapall user on the NAS overrides them). */
@@ -144,10 +141,6 @@ export class Backups {
 		}
 	}
 
-	smb(commands) {
-		return smbRun(this.run, this.settings, PREFIX, commands);
-	}
-
 	/** For the admin page. */
 	view() {
 		const times = this.times();
@@ -155,7 +148,8 @@ export class Backups {
 		return {
 			...this.status,
 			configured: this.configured(),
-			target: this.target(),
+			// Backed up to an SMB share before those were removed, and no NFS export is set yet.
+			smb_dropped: !this.configured() && this.settings.get('backup_old_smb') === '1',
 			running: this.running,
 			next: this.configured() && times.length ? nextSlot(new Date(), times, tz) : null,
 		};
@@ -185,19 +179,8 @@ export class Backups {
 		return true;
 	}
 
-	/** Checks the share can be reached and written to. */
+	/** Checks the export can be reached and written to. */
 	async test() {
-		if (this.target() === 'nfs') return this.testNfs();
-		if (!this.configured()) throw new ArchiveError('Enter the share first, as //server/share.', 400);
-		const parts = this.folder();
-		const name = `devotion-test-${Date.now()}`;
-		const probe = [...parts, name].join('\\');
-		const { out } = await this.smb([...mkdirs(parts), `mkdir "${probe}"`, `ls "${probe}"`, `rmdir "${probe}"`]);
-		if (!new RegExp(`^\\s+${name}\\s+D\\w*\\s+0\\s`, 'm').test(out)) throw new ArchiveError(`Could not write to the share: ${explain(out)}.`);
-		return { ok: true, folder: parts.join('/') || '(top of the share)' };
-	}
-
-	async testNfs() {
 		if (!this.configured()) throw new ArchiveError('Enter the NFS server and the export path first.', 400);
 		const dir = await mkdtemp(path.join(tmpdir(), 'devotion-nfs-test-'));
 		try {
@@ -247,20 +230,12 @@ export class Backups {
 
 	async list() {
 		if (!this.configured()) return [];
-		if (this.target() === 'nfs') return this.listNfs();
-		const parts = this.folder();
-		const where = parts.length ? `${parts.join('\\')}\\` : '';
-		const { out } = await this.smb([`ls "${where}devotion-*.db.gz"`]);
-		// No backups yet is NT_STATUS_NO_SUCH_FILE: an empty list, not an error.
-		const found = parseListing(out);
-		if (found.length || /NT_STATUS_NO_SUCH_FILE|NT_STATUS_OBJECT_NAME_NOT_FOUND|NT_STATUS_OBJECT_PATH_NOT_FOUND/.test(out)) return found;
-		if (/NT_STATUS_/.test(out)) throw new ArchiveError(`Could not list the backups: ${explain(out)}.`);
-		return found;
+		return this.listNfs();
 	}
 
 	/** Makes one backup now, then removes the oldest beyond the number to keep. */
 	async runOnce() {
-		if (!this.configured()) throw new ArchiveError('Enter and save the backup share first.', 409);
+		if (!this.configured()) throw new ArchiveError('Enter and save the NFS export first.', 409);
 		if (this.running) throw new ArchiveError('A backup is already running.', 409);
 		this.running = true;
 		const dir = await mkdtemp(path.join(tmpdir(), 'devotion-backup-'));
@@ -272,21 +247,13 @@ export class Backups {
 			const gz = path.join(dir, name);
 			await streamPipeline(createReadStream(snapshot), createGzip({ level: 6 }), createWriteStream(gz));
 			const size = (await stat(gz)).size;
-			const parts = this.folder();
-			if (this.target() === 'nfs') await this.putNfs(gz, name, size);
-			else {
-				const remote = [...parts, name].join('\\');
-				const { out } = await this.smb([...mkdirs(parts), `put "${gz}" "${remote}"`, `ls "${remote}"`]);
-				const listed = new RegExp(`^\\s+${name.replace(/\./g, '\\.')}\\s+\\w*\\s+(\\d+)\\s`, 'm').exec(out);
-				if (!listed || Number(listed[1]) !== size) throw new ArchiveError(`The backup did not arrive on the share: ${explain(out)}.`);
-			}
+			await this.putNfs(gz, name, size);
 			const removed = await this.prune().catch((err) => {
 				this.log.error('backup: removing old backups:', err.message);
 				return 0;
 			});
-			const where = this.target() === 'nfs' ? `${this.nfsLabel()}/${name}` : `${parts.join('/')}${parts.length ? '/' : ''}${name}`;
-			this.status = { last_run: now(), last_error: null, last_file: where, bytes: size, removed };
-			this.log.info(`backup: ${name} (${size} bytes) saved to ${this.target() === 'nfs' ? 'the NFS export' : 'the share'}`);
+			this.status = { last_run: now(), last_error: null, last_file: `${this.nfsLabel()}/${name}`, bytes: size, removed };
+			this.log.info(`backup: ${name} (${size} bytes) saved to the NFS export`);
 			return this.status;
 		} catch (err) {
 			this.status = { ...this.status, last_run: now(), last_error: err.message };
@@ -303,13 +270,10 @@ export class Backups {
 		const all = await this.list();
 		const old = all.slice(this.keep());
 		if (!old.length) return 0;
-		const parts = this.folder();
-		if (this.target() === 'nfs') {
-			await this.nfs(async (c) => {
-				const fh = await c.walk(parts.join('/'));
-				if (fh) for (const b of old) await c.remove(fh, b.name);
-			});
-		} else await this.smb(old.map((b) => `del "${[...parts, b.name].join('\\')}"`));
+		await this.nfs(async (c) => {
+			const fh = await c.walk(this.folder().join('/'));
+			if (fh) for (const b of old) await c.remove(fh, b.name);
+		});
 		return old.length;
 	}
 
@@ -320,23 +284,18 @@ export class Backups {
 	 */
 	async restore(name) {
 		if (!NAME.test(String(name))) throw new ArchiveError('That is not the name of a backup.', 400);
-		if (!this.configured()) throw new ArchiveError('Enter and save the backup share first.', 409);
+		if (!this.configured()) throw new ArchiveError('Enter and save the NFS export first.', 409);
 		if (this.running) throw new ArchiveError('A backup is running; try again when it has finished.', 409);
 		this.running = true;
 		const dir = await mkdtemp(path.join(tmpdir(), 'devotion-restore-'));
 		try {
 			const gz = path.join(dir, name);
-			if (this.target() === 'nfs') {
-				await this.nfs(async (c) => {
-					const fh = await c.walk(this.folder().join('/'));
-					const e = fh && (await c.lookup(fh, name));
-					if (!e || e.attr.type !== NF4REG) throw new ArchiveError(`${name} is no longer on ${this.nfsLabel()}.`, 404);
-					await c.download(e.fh, gz, name);
-				});
-			} else {
-				const { out } = await this.smb([`get "${[...this.folder(), name].join('\\')}" "${gz}"`]);
-				if (!(await stat(gz).catch(() => null))) throw new ArchiveError(`Could not download the backup: ${explain(out)}.`);
-			}
+			await this.nfs(async (c) => {
+				const fh = await c.walk(this.folder().join('/'));
+				const e = fh && (await c.lookup(fh, name));
+				if (!e || e.attr.type !== NF4REG) throw new ArchiveError(`${name} is no longer on ${this.nfsLabel()}.`, 404);
+				await c.download(e.fh, gz, name);
+			});
 			const file = path.join(dir, 'devotion.db');
 			await streamPipeline(createReadStream(gz), createGunzip(), createWriteStream(file)).catch(() => {
 				throw new ArchiveError('The backup file is damaged (it could not be unpacked).', 422);
