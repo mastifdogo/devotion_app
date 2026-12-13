@@ -2,7 +2,7 @@
 // speech engine and GitHub. Everything in between is the real code.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync, readFileSync, readdirSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync, readdirSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -19,6 +19,8 @@ import { Voices } from '../src/voices.js';
 import { Bibles } from '../src/bibles.js';
 import { BibleAudio, chapterParts } from '../src/bibleaudio.js';
 import { Archiver } from '../src/archive.js';
+import { Backups } from '../src/backup.js';
+import { startFakeNfs } from './fake-nfs.js';
 import { Wallpapers } from '../src/wallpapers.js';
 import { plan } from '../src/resources.js';
 
@@ -32,7 +34,7 @@ async function setup(t, { extractResult, github, m1 } = {}) {
 	const config = { version: '1.0.0', port: 0, dataDir: dir, adminPassword: '', githubRepo: 'o/r', updateConfigDir: path.join(dir, 'update-config'), env: {} };
 	const db = openDb(dir);
 	const settings = new Settings(db, {});
-	const calls = { google: [], claude: [], run: [], github: [], smb: [], web: [], speech: [] };
+	const calls = { google: [], claude: [], run: [], github: [], web: [], speech: [] };
 	const mails = {
 		m1: { id: 'm1', internalDate: '1763200000000', payload: { mimeType: 'text/html', headers: [{ name: 'Subject', value: m1?.subject ?? 'Daily <b>bread</b>' }, { name: 'From', value: 'daily@example.org' }], body: { data: b64(m1?.html ?? '<p>Give us this day.</p><p>Unsubscribe</p>') } } },
 		m2: { id: 'm2', internalDate: '1763300000000', payload: { mimeType: 'text/plain', headers: [{ name: 'Subject', value: 'Receipt' }], body: { data: b64('Thanks for your order') } } },
@@ -98,25 +100,9 @@ async function setup(t, { extractResult, github, m1 } = {}) {
 		return new Response(Buffer.alloc(4096, 9), { status: 200 });
 	};
 	const tts = new Tts({ settings, audioDir, voices, runImpl, fetchImpl: speechFetch, planImpl: (provider) => plan({ cores: 1, memoryMb: 1024, usableMb: 819 }, provider) });
-	// A stand-in for smbclient: remembers what was "put" and lists it back.
-	const share = { files: new Map(), fail: null };
-	const smbRun = async (cmd, args) => {
-		calls.smb.push(args);
-		assert.equal(cmd, 'smbclient');
-		assert.ok(!args.join(' ').includes(settings.get('smb_password') || '\u0000'), 'the password must not be on the command line');
-		if (share.fail) return { code: 1, out: share.fail };
-		let out = '';
-		for (const command of args[args.indexOf('-c') + 1].split('; ')) {
-			const put = /^put "(.+)" "(.+)"$/.exec(command);
-			const ls = /^ls "(.+)"$/.exec(command);
-			if (put) share.files.set(put[2], readFileSync(put[1]));
-			else if (ls && ls[1].endsWith('*')) {
-				for (const [name, data] of share.files) if (name.startsWith(ls[1].slice(0, -1))) out += `  ${name.split('\\').pop()}      A   ${share.truncate ? 1 : data.length}  Sun Nov 15 12:00:00 2026\n`;
-			} else if (ls) out += `  ${ls[1].split('\\').pop()}                D        0  Sun Nov 15 12:00:00 2026\n\n\t\t151361008 blocks of size 1024. 94880016 blocks available\n`; // as the real program lists a folder
-		}
-		return { code: 0, out };
-	};
-	const archiver = new Archiver({ db, settings, audioDir, runImpl: smbRun, log: quiet });
+	// The archive goes to the backup export; tests that use it start a fake NFS server.
+	const backups = new Backups({ db, settings, dataDir: dir, log: quiet });
+	const archiver = new Archiver({ db, settings, audioDir, backups, log: quiet });
 	// A stand-in for Wallhaven: its search, single-wallpaper and image hosts.
 	const jpeg = (n) => new Response(Buffer.alloc(n, 9), { headers: { 'content-type': 'image/jpeg' } });
 	const whItem = (id, extra = {}) => ({ id, url: `https://wallhaven.cc/w/${id}`, purity: 'sfw', category: 'general', dimension_x: 1080, dimension_y: 1920, resolution: '1080x1920', colors: ['#112233'], file_size: 5000, path: `https://w.wallhaven.cc/full/${id.slice(0, 2)}/wallhaven-${id}.jpg`, thumbs: { large: `https://th.wallhaven.cc/lg/${id.slice(0, 2)}/${id}.jpg`, small: `https://th.wallhaven.cc/small/${id.slice(0, 2)}/${id}.jpg` }, ...extra });
@@ -161,7 +147,7 @@ async function setup(t, { extractResult, github, m1 } = {}) {
 		await call(`/oauth/callback?state=${new URL(url).searchParams.get('state')}&code=good-code`);
 		while (pipeline.running) await new Promise((r) => setTimeout(r, 5));
 	};
-	return { call, calls, settings, db, pipeline, gmail, config, dir, audioDir, share, archiver, base, connectGmail, wallhaven, time, bibleAudio, dropCookie: () => (cookie = '') };
+	return { call, calls, settings, db, pipeline, gmail, config, dir, audioDir, backups, archiver, base, connectGmail, wallhaven, time, bibleAudio, dropCookie: () => (cookie = '') };
 }
 
 test('first visit sets the password; afterwards only that password logs in', async (t) => {
@@ -246,19 +232,21 @@ test('admin: wrong passwords from one address are counted, and after five it has
 test('settings: secrets are write-only and an empty secret keeps the saved one', async (t) => {
 	const { call, settings } = await setup(t);
 	await call('/admin/api/setup', { body: { password: 'correct horse' } });
-	let state = await (await call('/admin/api/settings', { body: { anthropic_api_key: 'sk-secret', gmail_query: ' from:x ', check_times: 'abc', tts_provider: 'bogus', piper_voice: 'hijack', google_refresh_token: 'hijack', smb_share: '-U root //nas/share', archive_days: '0', tts_rate: 'fast' } })).json();
+	let state = await (await call('/admin/api/settings', { body: { anthropic_api_key: 'sk-secret', gmail_query: ' from:x ', check_times: 'abc', tts_provider: 'bogus', piper_voice: 'hijack', google_refresh_token: 'hijack', archive: 'maybe', archive_days: '0', tts_rate: 'fast' } })).json();
 	assert.equal(state.settings.anthropic_api_key_set, true);
 	assert.equal(state.settings.gmail_query, 'from:x');
 	assert.equal(state.settings.check_times, '06:00');
 	assert.equal(state.settings.tts_provider, 'piper');
 	assert.ok(!JSON.stringify(state).includes('sk-secret'));
 	assert.equal(settings.get('piper_voice'), '');
-	assert.equal(state.settings.smb_share, '');
+	assert.equal(state.settings.archive, 'off');
 	assert.equal(state.settings.archive_days, '30');
 	assert.equal(state.settings.tts_rate, 'fast');
-	state = await (await call('/admin/api/settings', { body: { smb_share: '\\\\nas.local\\Family Backups', smb_password: 'pw' } })).json();
-	assert.equal(state.settings.smb_share, '//nas.local/Family Backups');
-	assert.equal(state.settings.smb_password_set, true);
+	// The archive's old SMB share settings are gone and can't be saved.
+	state = await (await call('/admin/api/settings', { body: { smb_share: '//nas.local/Family Backups', smb_password: 'pw', archive: 'on' } })).json();
+	assert.equal(state.settings.archive, 'on');
+	assert.equal(settings.get('smb_share'), '');
+	assert.equal(state.settings.smb_password_set, undefined);
 	assert.equal(settings.get('google_refresh_token'), '');
 	state = await (await call('/admin/api/settings', { body: { anthropic_api_key: '' } })).json();
 	assert.equal(settings.get('anthropic_api_key'), 'sk-secret');
@@ -1024,44 +1012,57 @@ test('audio made before voices were tracked is kept and given its voice', async 
 	}
 });
 
-test('archive: old entries go to the share, and only then leave the server', async (t) => {
-	const { call, calls, settings, pipeline, db, share, archiver, audioDir, connectGmail } = await setup(t);
+test('archive: old entries go to the backup export, and only then leave the server', async (t) => {
+	const { call, settings, pipeline, db, dir, archiver, audioDir, connectGmail } = await setup(t);
+	const exp = path.join(dir, 'nas', 'mnt', 'Storage', 'Backups');
+	mkdirSync(exp, { recursive: true });
+	const srv = await startFakeNfs(path.join(dir, 'nas'));
+	const prev = process.env.DEVOTION_NFS_PORT;
+	process.env.DEVOTION_NFS_PORT = String(srv.port);
+	t.after(async () => {
+		if (prev === undefined) delete process.env.DEVOTION_NFS_PORT;
+		else process.env.DEVOTION_NFS_PORT = prev;
+		await srv.close();
+	});
 	await call('/admin/api/setup', { body: { password: 'correct horse' } });
 	await call('/admin/api/settings', { body: { google_client_id: 'cid', google_client_secret: 'cs', gmail_keywords: 'daily', anthropic_api_key: 'sk' } });
 	settings.set('piper_model', '/voice.onnx');
-	// The test email is dated November 2025: a year old, so due at once. Without a share nothing moves.
+	// The test email is dated November 2025: a year old, so due at once. With archiving off nothing moves.
 	await connectGmail();
-	assert.equal(calls.smb.length, 0);
 	let entry = (await (await call('/api/entries')).json()).entries[0];
 	assert.deepEqual([entry.archived, entry.has_audio, entry.body], [false, true, 'Give us this day.']);
 	const audioFile = db.prepare('SELECT file FROM entry_audio').get().file;
 	const syncedAt = (await (await call('/api/entries')).json()).server_time;
+	assert.equal((await call('/admin/api/archive/test', { body: {} })).status, 404); // the share test is gone
+	const off = await call('/admin/api/archive/run', { body: {} });
+	assert.equal(off.status, 409);
+	assert.match((await off.json()).error, /Switch archiving on/);
 
-	assert.equal((await call('/admin/api/archive/test', { body: {} })).status, 400);
-	await call('/admin/api/settings', { body: { smb_share: '//nas/backups', smb_folder: 'Devotion/Old; rm', smb_username: 'me', smb_password: 'hunter2' } });
-	share.fail = 'session setup failed: NT_STATUS_LOGON_FAILURE';
-	const refused = await call('/admin/api/archive/test', { body: {} });
-	assert.equal(refused.status, 502);
-	assert.match((await refused.json()).error, /user name or password was not accepted/);
-	share.fail = null;
-	assert.deepEqual(await (await call('/admin/api/archive/test', { body: {} })).json(), { ok: true, folder: 'Devotion/Old rm' });
+	// On, but no backup export yet: still nothing moves, and the page says why.
+	await call('/admin/api/settings', { body: { archive: 'on' } });
+	let state = await (await call('/admin/api/state')).json();
+	assert.deepEqual([state.archive.on, state.archive.export_set, state.archive.configured, state.archive.waiting], [true, false, false, 1]);
+	assert.match((await (await call('/admin/api/archive/run', { body: {} })).json()).error, /NFS export on the Backup tab/);
+	assert.equal(await archiver.runOnce(), 0);
 
-	// A share that takes the file short: the entry stays whole on the server.
-	share.truncate = true;
-	await assert.rejects(archiver.runOnce(), /Could not archive "Daily Bread"/);
+	// An export that isn't there: the entry stays whole on the server.
+	await call('/admin/api/settings', { body: { backup_nfs_server: '127.0.0.1', backup_nfs_export: '/mnt/Storage/Missing', backup_nfs_folder: 'Devotions' } });
+	await assert.rejects(archiver.runOnce(), /127\.0\.0\.1:\/mnt\/Storage\/Missing\/Devotions/);
 	entry = (await (await call('/api/entries')).json()).entries[0];
 	assert.deepEqual([entry.archived, entry.has_audio, entry.body], [false, true, 'Give us this day.']);
 	assert.ok(readFileSync(path.join(audioDir, audioFile)).length > 0);
-	assert.match((await (await call('/admin/api/state')).json()).archive.last_error, /Could not archive/);
+	assert.ok((await (await call('/admin/api/state')).json()).archive.last_error);
 
-	share.truncate = false;
-	share.files.clear();
+	await call('/admin/api/settings', { body: { backup_nfs_export: '/mnt/Storage/Backups' } });
+	state = await (await call('/admin/api/state')).json();
+	assert.equal(state.archive.folder, '127.0.0.1:/mnt/Storage/Backups/Devotions/archive');
 	assert.equal(await archiver.runOnce(), 1);
-	const names = [...share.files.keys()];
-	assert.deepEqual(names, [`Devotion\\Old rm\\2025\\11\\2025-11-15_${entry.id}_Daily-Bread.txt`, `Devotion\\Old rm\\2025\\11\\2025-11-15_${entry.id}_Daily-Bread_voice.mp3`]);
-	assert.match(share.files.get(names[0]).toString(), /^Daily Bread\n2025-11-15\nMatthew 6:11\n\nSummary: On provision\.\n\nGive us this day\.\n\nEmail: Daily <b>bread<\/b>/);
-	assert.equal(share.files.get(names[1]).length, 2048);
-	assert.ok(calls.smb.at(-1)[calls.smb.at(-1).indexOf('-c') + 1].startsWith('mkdir "Devotion"; mkdir "Devotion\\Old rm"; mkdir "Devotion\\Old rm\\2025"; mkdir "Devotion\\Old rm\\2025\\11"; put '));
+	const month = path.join(exp, 'Devotions', 'archive', '2025', '11');
+	assert.deepEqual(readdirSync(month), [`2025-11-15_${entry.id}_Daily-Bread.txt`, `2025-11-15_${entry.id}_Daily-Bread_voice.mp3`]); // no temporary files left
+	assert.match(readFileSync(path.join(month, `2025-11-15_${entry.id}_Daily-Bread.txt`), 'utf8'), /^Daily Bread\n2025-11-15\nMatthew 6:11\n\nSummary: On provision\.\n\nGive us this day\.\n\nEmail: Daily <b>bread<\/b>/);
+	assert.equal(readFileSync(path.join(month, `2025-11-15_${entry.id}_Daily-Bread_voice.mp3`)).length, 2048);
+	// Only the archive folder: the backups beside it are not touched.
+	assert.deepEqual(readdirSync(path.join(exp, 'Devotions')), ['archive']);
 
 	// On the server it is now a stub: title, date, scripture and summary, no text or audio.
 	const changed = (await (await call(`/api/entries?since=${encodeURIComponent(syncedAt)}`)).json()).entries;
@@ -1069,11 +1070,33 @@ test('archive: old entries go to the share, and only then leave the server', asy
 	assert.equal((await (await call('/api/entries')).json()).entries[0].archived, true);
 	assert.equal((await call(`/api/entries/${entry.id}/audio`)).status, 404);
 	assert.throws(() => readFileSync(path.join(audioDir, audioFile)));
-	const state = await (await call('/admin/api/state')).json();
+	assert.equal(db.prepare('SELECT archive_path FROM entries').get().archive_path, `Devotions/archive/2025/11/2025-11-15_${entry.id}_Daily-Bread.txt`);
+	state = await (await call('/admin/api/state')).json();
 	assert.deepEqual([state.archive.archived_total, state.archive.waiting, state.archive.last_error, state.entries.length], [1, 0, null, 0]);
 	assert.deepEqual(state.resources, { cores: 1, memory_mb: 1024, usable_mb: 819, audio_jobs: 1, note: 'Making audio one entry at a time.' });
 	assert.equal(state.pipeline.audio_progress, null);
 	// Nothing left to do, and audio is not made again for an archived entry.
 	assert.equal(await archiver.runOnce(), 0);
 	assert.equal((await pipeline.runOnce()).audio, 0);
+});
+
+test('archive: a server that archived to an SMB share forgets it and archives to the backup export', (t) => {
+	const dir = mkdtempSync(path.join(tmpdir(), 'devotion-test-'));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	const db = openDb(dir);
+	t.after(() => db.close());
+	const settings = new Settings(db, {});
+	for (const [k, v] of Object.entries({ smb_share: '//nas/archive', smb_folder: 'Devotion', smb_username: 'me', smb_password: 'pw', smb_domain: 'HOME', archive_days: '60' })) settings.set(k, v);
+	const backups = new Backups({ db, settings, dataDir: dir, log: quiet });
+	const archiver = new Archiver({ db, settings, audioDir: path.join(dir, 'audio'), backups, log: quiet });
+	assert.deepEqual(db.prepare("SELECT key FROM settings WHERE key LIKE 'smb_%'").all(), []); // the password included
+	assert.equal(settings.get('archive'), 'on');
+	assert.equal(settings.get('archive_days'), '60');
+	assert.deepEqual(archiver.where(), { on: true, export_set: false, configured: false, folder: null });
+	settings.applyForm({ backup_nfs_server: 'nas.local', backup_nfs_export: '/mnt/tank/backups' });
+	assert.deepEqual(archiver.where(), { on: true, export_set: true, configured: true, folder: 'nas.local:/mnt/tank/backups/devotion/archive' });
+	// A server that never had a share stays off after the next start.
+	settings.set('archive', '');
+	new Archiver({ db, settings, audioDir: path.join(dir, 'audio'), backups, log: quiet });
+	assert.equal(settings.get('archive'), 'off');
 });

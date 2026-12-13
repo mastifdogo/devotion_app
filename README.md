@@ -54,7 +54,7 @@ Gmail ──(OAuth, read-only)──▶ server ──▶ Claude: email → entri
      who have connected.
    - **Bible versions**: which public-domain translations the server stores
      for the app to download.
-   - **Archive**: the network share older entries are moved to.
+   - **Archive**: moves older entries to the backup export.
    - **Backup**: copies of the database, at set times, to an NFS export (see
      [Backup](#backup-to-a-nas)).
    - **Updates**, **Admin password**, and a light/dark theme switch at the top.
@@ -158,18 +158,24 @@ it creates nothing. The *Emails read* table shows what happened to each one.
 
 ### Archive: keeping only the last month on the server
 
-Under **Archive**, enter an SMB share (`//server/share`), a folder, and a
-user that may write there, then press *Test the share*. From then on, after
-each mail check, entries older than the set number of days (30 by default,
-counted from when the email arrived) are copied to the share as
-`<folder>/<year>/<month>/<date>_<id>_<title>.txt` and `.mp3`. Only when the
-share lists both files at their full size does the server drop the text and
-audio; it keeps the title, date, scripture reference and summary. Phones keep
-whatever they had already downloaded. Until a share is set, nothing is moved
-or removed.
+Older entries go to the same NFS export as the backups (see
+[Backup](#backup-to-a-nas)), into an `archive` folder beside them. Set the
+export on the **Backup** tab first, then under **Archive** set *Move old
+entries to the backup export* to *Yes*. From then on, after each mail check,
+entries older than the set number of days (30 by default, counted from when
+the email arrived) are copied to
+`<backup folder>/archive/<year>/<month>/<date>_<id>_<title>.txt` and `.mp3`
+(one MP3 per voice). Each file is written under a temporary name and renamed
+when complete, and only when the export lists every file at its full size
+does the server drop the text and audio; it keeps the title, date, scripture
+reference and summary. Phones keep whatever they had already downloaded.
+Until archiving is on and an export is set, nothing is moved or removed.
+Removing old backups never touches the `archive` folder.
 
-The share is written with `smbclient`, so nothing has to be mounted in the
-container.
+The archive used to go to an SMB share of its own. A server that had one set
+forgets those settings (the password included) when it is updated and keeps
+archiving, now to the backup export. Files already on the old share stay
+where they are.
 
 ### Backup to a NAS
 
@@ -198,8 +204,7 @@ removes a small file, and says how much space is free.
 
 Backups to an SMB share are no longer offered. A server that made them
 forgets those settings (the password included) when it is updated, and the
-Backup tab says it is not being backed up until an NFS export is set. The
-**Archive** tab still writes old entries to an SMB share, as before.
+Backup tab says it is not being backed up until an NFS export is set.
 
 ### Reading in a browser
 

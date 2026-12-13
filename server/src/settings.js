@@ -42,14 +42,10 @@ export const DEFAULTS = {
 	tts_local_model: 'kokoro',
 	tts_local_voice: 'af_heart',
 	github_token: '',
-	// Entries older than this many days are moved to the SMB share.
+	// Entries older than this many days are moved to the backup export (its archive folder).
+	archive: 'off', // off | on
 	archive_days: '30',
-	smb_share: '', // //server/share
-	smb_folder: 'Devotion',
-	smb_username: '',
-	smb_password: '',
-	smb_domain: '',
-	// Backups of the database to an SMB share (its own share settings) or an NFS export.
+	// Backups of the database to an NFS export.
 	backup_times: '', // times of day; empty: only when started by hand
 	backup_keep: '14', // newest backups kept on the export
 	backup_nfs_server: '', // nas.local or an IP address
@@ -61,7 +57,7 @@ export const DEFAULTS = {
 };
 
 // Never sent back to the browser; the admin page only learns whether they are set.
-export const SECRET_KEYS = new Set(['google_client_secret', 'google_refresh_token', 'anthropic_api_key', 'tts_openai_key', 'github_token', 'smb_password', 'tts_local_key']);
+export const SECRET_KEYS = new Set(['google_client_secret', 'google_refresh_token', 'anthropic_api_key', 'tts_openai_key', 'github_token', 'tts_local_key']);
 // Managed by the server itself, not by the settings form.
 // piper_bin and piper_model say which program this server runs and with which file: they
 // belong to whoever installed it (the environment), never to a request from a browser.
@@ -136,9 +132,7 @@ export class Settings {
 			if ((key === 'premium_lessons' || key === 'premium_readings') && !['off', 'on'].includes(v)) continue;
 			if (key === 'tts_rate' && !['slow', 'normal', 'fast'].includes(v)) continue;
 			if (key === 'archive_days' && !/^[1-9]\d{0,3}$/.test(v)) continue;
-			// A share is //server/share; anything else would be handed to smbclient as options.
-			if (key === 'smb_share' && v !== '' && !/^\/\/[A-Za-z0-9._-]+\/[^\/\\"';|&<>`$\n]+$/.test(v.replace(/\\/g, '/'))) continue;
-			if (key === 'smb_share') { this.set(key, v.replace(/\\/g, '/')); continue; }
+			if (key === 'archive' && !['off', 'on'].includes(v)) continue;
 			this.set(key, v);
 		}
 	}

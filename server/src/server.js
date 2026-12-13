@@ -288,7 +288,7 @@ export function createServer({ config, db, settings, gmail, pipeline, tts, updat
 		messages: db.prepare('SELECT * FROM messages ORDER BY processed_at DESC LIMIT 30').all(),
 		profiles: db.prepare(`SELECT p.id, p.name, p.created_at, (SELECT COUNT(*) FROM annotations a WHERE a.profile_id = p.id AND a.deleted = 0) AS notes FROM profiles p ORDER BY p.name`).all(),
 		bibles: bibles.list(),
-		archive: { ...archiver.status, configured: archiver.configured(), running: archiver.running, waiting: archiver.due().length, archived_total: db.prepare('SELECT COUNT(*) AS n FROM entries WHERE archived_at IS NOT NULL AND deleted_at IS NULL').get().n },
+		archive: { ...archiver.status, ...archiver.where(), running: archiver.running, waiting: archiver.due().length, archived_total: db.prepare('SELECT COUNT(*) AS n FROM entries WHERE archived_at IS NOT NULL AND deleted_at IS NULL').get().n },
 		backup: backups ? backups.view() : null,
 		// What reads each kind of text now, and the Bible chapters kept as audio.
 		engines: { readings_engine: tts.chosenEngine?.('daily_reading'), lessons_engine: tts.chosenEngine?.('lesson'), bible_engine: tts.chosenEngine?.('bible') },
@@ -805,16 +805,10 @@ export function createServer({ config, db, settings, gmail, pipeline, tts, updat
 		send(res, 200, { catalog: TOPICS, ...wallpapers.list() });
 	});
 
-	route('POST', /^\/admin\/api\/archive\/test$/, async (req, res) => {
-		requireAdmin(req);
-		await readJson(req);
-		send(res, 200, await archiver.test());
-	});
-
 	route('POST', /^\/admin\/api\/archive\/run$/, async (req, res) => {
 		requireAdmin(req);
 		await readJson(req);
-		if (!archiver.configured()) throw new HttpError(409, 'Enter and save the share first.');
+		if (!archiver.configured()) throw new HttpError(409, settings.get('archive') === 'on' ? 'Set the NFS export on the Backup tab first.' : 'Switch archiving on and save first.');
 		background(archiver.runOnce(), 'Archive');
 		send(res, 202, { ok: true });
 	});
