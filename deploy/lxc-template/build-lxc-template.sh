@@ -19,11 +19,10 @@ APP_USER_UID=990 # fixed, so a host directory can be chown'ed for it (100000 + t
 #   dbus          systemctl     iproute2, ifupdown, isc-dhcp-client   Proxmox's network setup
 #   lame          encodes the voice engine's output to MP3
 #   curl, jq      the updater downloads releases with them
-#   smbclient     writes the archive to a network share without mounting it
-PACKAGES=(systemd-sysv dbus login iproute2 iputils-ping ifupdown isc-dhcp-client openssh-server ca-certificates curl jq lame smbclient less nano procps tzdata)
+PACKAGES=(systemd-sysv dbus login iproute2 iputils-ping ifupdown isc-dhcp-client openssh-server ca-certificates curl jq lame less nano procps tzdata)
 UNITS=("$APP-firstboot.service" "$APP.service" "$APP-update.path" "$APP-update.timer")
 # Files that must exist in the finished image; the build fails if one is missing.
-REQUIRE=(usr/bin/login sbin/init usr/bin/lame usr/bin/jq usr/bin/curl usr/bin/smbclient "usr/local/bin/$APP" "usr/local/sbin/$APP-firstboot" "usr/local/sbin/$APP-update"
+REQUIRE=(usr/bin/login sbin/init usr/bin/lame usr/bin/jq usr/bin/curl "usr/local/bin/$APP" "usr/local/sbin/$APP-firstboot" "usr/local/sbin/$APP-update"
 	"opt/$APP/current/node/bin/node" "opt/$APP/current/server/src/main.js" "etc/$APP/$APP.env" "etc/$APP/update-repo" opt/piper/piper
 	"usr/local/share/$APP/voices/en_US-lessac-medium.onnx")
 
@@ -154,7 +153,6 @@ in_root runuser -u $APP -- sh -c 'cd /tmp && echo "This is the voice that will r
 # the file the voice engine writes for it: one file per line, in order.
 in_root runuser -u $APP -- sh -c 'cd /tmp && rm -rf pv && mkdir pv && printf "Verse one.\\nVerse two is a little longer.\\nVerse three.\\n" | /opt/piper/piper --model /usr/local/share/$APP/voices/en_US-lessac-medium.onnx --output_dir pv >/dev/null 2>&1 && [ "\$(ls pv/*.wav | wc -l)" -eq 3 ] && rm -rf pv' \
 	|| { echo "the voice engine does not write one file per line in the image" >&2; exit 1; }
-in_root runuser -u $APP -- smbclient --version
 echo "voice engine check: ok"
 # The server must not have left a database behind while being checked: only
 # the updater's two (empty) directories belong there.

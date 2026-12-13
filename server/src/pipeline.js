@@ -114,7 +114,7 @@ export class Pipeline {
 			}
 			result.audio = await this.fillAudio();
 			// Last, and never a reason for the mail run to fail: an unreachable
-			// share is reported in the archive's own status.
+			// export is reported in the archive's own status.
 			if (this.archiver) await this.archiver.runOnce().catch(() => {});
 			result.entries = this.db.prepare('SELECT COUNT(*) AS n FROM entries WHERE deleted_at IS NULL').get().n;
 			this.status = { last_run: now(), last_error: null, last_result: result, running: false };
