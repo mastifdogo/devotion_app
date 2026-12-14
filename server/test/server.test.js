@@ -2,7 +2,7 @@
 // speech engine and GitHub. Everything in between is the real code.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync, readFileSync, readdirSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -654,7 +654,7 @@ test('update check: newer release, rate limit, missing release, install request'
 
 	assert.equal((await call('/admin/api/update/install', { body: { tag: 'v1.1.0; reboot' } })).status, 400);
 	assert.equal((await call('/admin/api/update/install', { body: { tag: 'v1.1.0' } })).status, 202);
-	// Only an empty request: the root updater decides what to install, and never sees the token.
+	// Only an empty request: the root updater decides what to install.
 	assert.equal(readFileSync(path.join(config.updateConfigDir, 'run-now'), 'utf8'), '');
 });
 
@@ -662,7 +662,7 @@ test('updates page: what the root updater reported, and automatic updates switch
 	const { call, config } = await setup(t);
 	assert.equal((await call('/admin/api/update/status')).status, 401);
 	await call('/admin/api/login', { body: { password: 'correct horse' } });
-	assert.deepEqual(await (await call('/admin/api/update/status')).json(), { version: '1.0.0', can_install: true, auto: false, last_run: null });
+	assert.deepEqual(await (await call('/admin/api/update/status')).json(), { version: '1.0.0', can_install: true, auto: false, last_run: null, token: '', token_set: false });
 	// Check now: an empty request with no tag.
 	assert.equal((await call('/admin/api/update/install', { body: {} })).status, 202);
 	assert.equal(readFileSync(path.join(config.updateConfigDir, 'run-now'), 'utf8'), '');
@@ -681,6 +681,34 @@ test('updates page: what the root updater reported, and automatic updates switch
 	assert.equal(last_run.extra, undefined);
 	writeFileSync(path.join(config.updateStatusDir, 'status.json'), 'not json');
 	assert.equal((await (await call('/admin/api/update/status')).json()).last_run, null);
+});
+
+test('updates page: a GitHub token is handed to the root updater, and can be removed', async (t) => {
+	const { call, config, settings } = await setup(t);
+	assert.equal((await call('/admin/api/update/token', { body: { token: 'github_pat_' + 'a'.repeat(40) } })).status, 401);
+	await call('/admin/api/login', { body: { password: 'correct horse' } });
+	const token = 'github_pat_' + 'a'.repeat(40);
+	for (const bad of ['short', 'github_pat_aaaaaaaaaaaaaaaaaaaaaaaa; reboot', '']) {
+		assert.equal((await call('/admin/api/update/token', { body: { token: bad } })).status, 400, bad);
+	}
+	assert.ok(!existsSync(path.join(config.updateConfigDir, 'github-token')));
+	let view = await (await call('/admin/api/update/token', { body: { token: ` ${token}\n` } })).json();
+	assert.equal(view.token, 'pending');
+	assert.equal(view.token_set, true);
+	assert.equal(JSON.stringify(view).includes(token), false);
+	const req = path.join(config.updateConfigDir, 'github-token');
+	assert.equal(readFileSync(req, 'utf8'), token + '\n');
+	assert.equal(statSync(req).mode & 0o777, 0o600);
+	assert.equal(settings.get('github_token'), token);   // for the newest release's notes
+	// The updater took it and says so.
+	rmSync(req);
+	mkdirSync(config.updateStatusDir, { recursive: true });
+	writeFileSync(path.join(config.updateStatusDir, 'status.json'), JSON.stringify({ state: 'ok', message: 'GitHub token saved. Up to date.', token: 'saved' }));
+	assert.equal((await (await call('/admin/api/update/status')).json()).token, 'saved');
+	view = await (await call('/admin/api/update/token', { body: { clear: true } })).json();
+	assert.equal(readFileSync(req, 'utf8'), 'clear\n');
+	assert.equal(view.token_set, false);
+	assert.equal(settings.get('github_token'), '');
 });
 
 test('the admin panel uses Ledger\'s stylesheet and scripts, served by the server itself', async (t) => {

@@ -23,14 +23,42 @@ Gmail ──(OAuth, read-only)──▶ server ──▶ Claude: email → entri
 ## Set up the server on Proxmox
 
 1. On the Proxmox host, download the template from the
-   [LXC template release](https://github.com/mastifdogo/devotion_app/releases/tag/lxc-template)
-   (its notes give the exact `wget` and checksum lines, and its link never
-   changes), or use *CT Templates → Download from URL* in the web interface.
+   [LXC template release](https://github.com/mastifdogo/devotion_app/releases/tag/lxc-template).
    The template is rebuilt only now and then; a new container installs the
    newest release by itself on its first start, so it must be able to reach
    github.com.
+
+   With the repository private, the template has no public link: the
+   download needs a GitHub token. Make one at
+   <https://github.com/settings/personal-access-tokens/new>: a **fine-grained**
+   token, *Only select repositories* → `mastifdogo/devotion_app`, *Repository permissions* →
+   **Contents: Read-only**, nothing else. The same token goes into the
+   container afterwards, so it can update itself. Keep it somewhere safe
+   (GitHub shows it once).
+
+   ```bash
+   read -rs GITHUB_TOKEN && export GITHUB_TOKEN     # paste the token, then Enter
+   curl -fsSL -H "Authorization: Bearer $GITHUB_TOKEN" -H "Accept: application/vnd.github.raw" \
+     -o pve-template.sh https://api.github.com/repos/mastifdogo/devotion_app/contents/deploy/pve-template.sh
+   sh pve-template.sh download
+   ```
+
+   It saves `/var/lib/vz/template/cache/debian-13-devotion_amd64.tar.zst` after
+   checking it against the release's `SHA256SUMS`. (While the repository is
+   still public, `wget` of
+   `https://github.com/mastifdogo/devotion_app/releases/download/lxc-template/debian-13-devotion_amd64.tar.zst`
+   works too.)
 2. *Create CT* from it: **Unprivileged**, **Nesting on** (Options → Features),
-   1 GB memory, 8 GB disk. Start it.
+   1 GB memory, 8 GB disk. Before starting it, give it the token, so its
+   first start can install the newest release from the private repository:
+
+   ```sh
+   sh pve-template.sh token <ctid>
+   ```
+
+   It writes `/etc/devotion/github-token` inside the container (root-only).
+   Without it the container still starts, and the admin page's *Updates*
+   says to save a token there. Start it.
 3. Install the container's root certificate on your computer and phone
    (see [HTTPS](#https): download `http://<container-address>/ca.crt` and
    compare its fingerprint with the one on the console), then open
@@ -428,6 +456,7 @@ on each device.
   updater in the container (`devotion-update`, started by
   `devotion-update.path`) does the rest. It finds the newest release through
   github.com's `releases/latest` redirect (no API call, so no hourly limit),
+  or GitHub's API with the token saved under *Updates* (a private repository),
   downloads it with `SHA256SUMS` into a root-only cache and checks it, copies
   the database aside, installs the release with its own installer, and checks
   that the server answers within a minute; if it doesn't, the release before
@@ -449,10 +478,16 @@ on each device.
   download is opened only if it is this app (Android then checks that it is
   signed with the same key).
 
-The admin page's *See the newest release* (release notes) asks GitHub's API, with the GitHub token
-saved there if there is one. The updater uses public download links only, so
-installing from the admin page needs a public repository. (The Android app's own update
-check can still use a token saved in its settings.)
+**A private repository** needs a read-only GitHub token: a fine-grained token
+with *Contents: Read-only* on this repository only. Save it on the admin page's
+*Updates* → *GitHub token*. The server keeps it for *See the newest release*
+(release notes) and hands it to the updater, which keeps it in
+`/etc/devotion/github-token` (root, 0600), finds and downloads releases through
+GitHub's API with it (the token goes to `api.github.com` only), and checks for a
+new release straight away. *Remove* forgets it. Without a token the updater uses
+github.com's public links, as before. The Android app needs the same token in
+its own Settings → *GitHub token* to check for and download new APKs from a
+private repository.
 
 ### Publishing a release
 

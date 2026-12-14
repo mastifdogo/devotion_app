@@ -1,11 +1,13 @@
 # /etc/systemd/system/devotion-update.path: starts the updater the moment the
 # server writes its request file (the admin page's Install button, or first
-# boot asking for the newest release).
+# boot asking for the newest release; github-token when a GitHub token is
+# saved under Updates).
 [Unit]
 Description=Run a Devotion update when the server asks for one
 
 [Path]
 PathExists=/var/lib/devotion/update-config/run-now
+PathExists=/var/lib/devotion/update-config/github-token
 Unit=devotion-update.service
 
 [Install]

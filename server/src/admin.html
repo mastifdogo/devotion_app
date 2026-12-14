@@ -319,6 +319,13 @@ button.small { padding: .15rem .55rem; }
 			<button class="primary" id="update-now" title="Look for a newer release now and install it">Check now</button>
 		</div>
 		<label class="inline"><input type="checkbox" id="update-auto"> Install new releases automatically, once a night</label>
+		<label for="github_token">GitHub token</label>
+		<p class="small muted">Needed once the repository is private: a fine-grained token with read-only access to Contents of this repository only. The updater keeps it where only it can read it, and checks for a new release with it as soon as it is saved. <span id="token-state"></span></p>
+		<div class="toolbar">
+			<input id="github_token" type="password" autocomplete="off" spellcheck="false" placeholder="github_pat_…">
+			<button id="token-save" title="Save the GitHub token and check for updates with it">Save token</button>
+			<button id="token-clear" title="Forget the saved token" hidden>Remove</button>
+		</div>
 		<p class="small muted">A new release is installed by the container's own updater, which keeps a copy of the database and of the version before, and puts both back if the new one doesn't start (<code>journalctl -u devotion-update</code>).</p>
 		<p class="notice warn" id="update-manual" hidden>This server was not installed from a release, so it cannot update itself: update the checkout instead.</p>
 	</div>
@@ -327,9 +334,6 @@ button.small { padding: .15rem .55rem; }
 		<p class="small muted">The newest release's notes on GitHub, which is asked only when you press the button.</p>
 		<div class="toolbar"><button id="check-update" title="Ask GitHub for the newest release and its notes">See the newest release</button></div>
 		<div id="update-result"></div>
-		<label for="github_token">GitHub token (only needed if the repository is private)</label>
-		<input id="github_token" data-setting data-secret type="password" autocomplete="off">
-		<div class="toolbar"><button data-save title="Save the GitHub token">Save</button></div>
 	</div>
 </section>
 
@@ -649,6 +653,8 @@ async function loadUpdates() {
 	n.hidden = !r || !r.message;
 	if (r && r.message) { n.textContent = r.message; n.className = 'notice' + (r.state === 'ok' ? ' ok' : r.state === 'error' ? ' error' : ''); }
 	$('update-checked').textContent = r && r.started_at ? when(r.finished_at || r.started_at) : 'Not yet';
+	$('token-state').textContent = u.token === 'pending' ? 'Handing the token to the updater…' : u.token === 'saved' ? 'A token is saved.' : u.token_set ? 'A token is saved for the release notes; save it again to hand it to the updater.' : 'No token is saved.';
+	$('token-clear').hidden = !(u.token === 'saved' || u.token_set);
 	// While the updater works, look again every few seconds (the server restarts if it installs).
 	clearTimeout(updatePoll);
 	if (r && r.state === 'running') updatePoll = setTimeout(() => loadUpdates().catch(() => {}), 3000);
@@ -661,6 +667,19 @@ $('update-now').onclick = act(async () => {
 	let tries = 0;
 	const again = () => loadUpdates().then((u) => { if (!u.last_run || u.last_run.state !== 'running') { if (++tries < 10) updatePoll = setTimeout(again, 3000); } }).catch(() => { if (++tries < 40) updatePoll = setTimeout(again, 3000); });
 	updatePoll = setTimeout(again, 2000);
+});
+$('token-save').onclick = act(async () => {
+	await api('/admin/api/update/token', { token: $('github_token').value });
+	$('github_token').value = '';
+	toast('Token saved. The updater checks for a new release with it.');
+	setTimeout(() => loadUpdates().catch(() => {}), 2000);
+	await loadUpdates();
+});
+$('token-clear').onclick = act(async () => {
+	if (!confirm('Remove the GitHub token? A private repository can then not be updated from.')) return;
+	await api('/admin/api/update/token', { clear: true });
+	toast('Token removed.');
+	await loadUpdates();
 });
 $('update-auto').onchange = act(async () => {
 	const u = await api('/admin/api/update/auto', { on: $('update-auto').checked });

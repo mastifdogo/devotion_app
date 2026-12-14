@@ -1,6 +1,6 @@
 // Manual update check against the GitHub repository's releases. Nothing here
 // runs on a schedule: GitHub is asked only when an admin presses the button.
-import { writeFile, mkdir, readFile, rm } from 'node:fs/promises';
+import { writeFile, mkdir, readFile, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 
 export class UpdateError extends Error {
@@ -12,6 +12,8 @@ export class UpdateError extends Error {
 }
 
 export const TAG_RE = /^v?\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/;
+/** What a GitHub token looks like (classic ghp_..., fine-grained github_pat_...). */
+export const TOKEN_RE = /^[A-Za-z0-9_]{20,255}$/;
 
 /** -1, 0 or 1. A version with a suffix (1.2.0-rc.1) is older than the same without. */
 export function compareVersions(a, b) {
@@ -98,6 +100,30 @@ export class Updater {
 		await writeFile(path.join(this.config.updateConfigDir, 'run-now'), '', { mode: 0o640 });
 	}
 
+	/**
+	 * Saves a GitHub token (needed once the repository is private), or ''
+	 * to remove it: kept in the settings for the newest release's notes,
+	 * and handed to the root updater (a github-token request file, which
+	 * devotion-update.path watches), which keeps it where only root can read
+	 * it and checks for a new release with it.
+	 */
+	async saveToken(token) {
+		const t = String(token ?? '').trim();
+		if (t !== '' && !TOKEN_RE.test(t)) throw new UpdateError("That doesn't look like a GitHub token (github_pat_… or ghp_…). Nothing was saved.", 400);
+		this.settings.set('github_token', t);
+		if (!this.canInstall()) return;
+		await mkdir(this.config.updateConfigDir, { recursive: true });
+		const file = path.join(this.config.updateConfigDir, 'github-token');
+		await rm(file, { force: true });
+		await writeFile(file, (t || 'clear') + '\n', { mode: 0o600, flag: 'wx' });
+	}
+
+	/** "pending" until the updater has taken a saved token, then what it last said: "saved", "none", or "" before it has. */
+	async tokenState() {
+		if (this.canInstall() && (await stat(path.join(this.config.updateConfigDir, 'github-token')).catch(() => null))) return 'pending';
+		return (await this.lastRun())?.token || '';
+	}
+
 	/** Whether automatic updates are on: the root updater counts only the word "on" in the auto file. */
 	async autoOn() {
 		if (!this.canInstall()) return false;
@@ -130,8 +156,9 @@ export class Updater {
 		}
 		if (!parsed || typeof parsed !== 'object') return null;
 		const out = {};
-		for (const key of ['state', 'message', 'current', 'latest', 'installed', 'started_at', 'finished_at']) out[key] = typeof parsed[key] === 'string' ? parsed[key].slice(0, 2000) : '';
+		for (const key of ['state', 'message', 'current', 'latest', 'installed', 'started_at', 'finished_at', 'token']) out[key] = typeof parsed[key] === 'string' ? parsed[key].slice(0, 2000) : '';
 		if (!['running', 'ok', 'error'].includes(out.state)) out.state = '';
+		if (!['saved', 'none'].includes(out.token)) out.token = '';
 		return out;
 	}
 }

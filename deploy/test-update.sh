@@ -132,4 +132,48 @@ echo "$REPO" >"$R/etc/devotion/update-repo"
 printf 'v9.9.9\nghp_x\n' >"$R/var/lib/devotion/update-request"
 run
 [ "$(installed)" = "$latest" ] && [ ! -e "$R/var/lib/devotion/update-request" ] && ok "old request file: newest installed, not the named version" || bad "old request file"
+# 10. Something that isn't a token, or a link, is not kept; the status says no token is saved.
+cfg=$R/var/lib/devotion/update-config
+for junk in "not a token" short 'github_pat_aaaaaaaaaaaaaaaaaaaaaaaa;id'; do
+	printf '%s\n' "$junk" >"$cfg/github-token"
+	run || true
+	[ ! -e "$cfg/github-token" ] && [ ! -e "$R/etc/devotion/github-token" ] && grep -q 'was not saved' "$R/var/lib/devotion/update-status/status.json" || bad "'$junk' kept as a token"
+done
+ln -s "$R/etc/devotion/update-repo" "$cfg/github-token"
+run || true
+[ ! -e "$cfg/github-token" ] && [ ! -L "$cfg/github-token" ] && [ ! -e "$R/etc/devotion/github-token" ] && ok "not a token, or a link: not kept" || bad "link followed"
+grep -q '"token":"none"' "$R/var/lib/devotion/update-status/status.json" && ok "status says no token" || bad "token state"
+
+# 11. A token refused by GitHub says so and installs nothing. (A stand-in API
+# that answers 401: a proxy in front of the real one may swap the token.)
+(cd "$T/old" && sh "$T/fake-install.sh")
+echo "github_pat_$(printf 'b%.0s' $(seq 40))" >"$cfg/github-token"
+p401=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
+python3 -c 'import http.server, sys
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self): self.send_response(401); self.end_headers()
+    def log_message(self, *a): pass
+http.server.HTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()' "$p401" & p401pid=$!
+sleep 1
+DEVOTION_UPDATE_API=http://127.0.0.1:$p401 run || true
+kill "$p401pid" 2>/dev/null || true
+grep -q 'refused the saved token' "$R/var/lib/devotion/update-status/status.json" && [ "$(installed)" = v0.0.1 ] && ok "refused token reported" || bad "refused token"
+[ "$(stat -c %a "$R/etc/devotion/github-token")" = 600 ] && ok "token kept root-only (0600)" || bad "token mode"
+
+# 12. With a real token (TEST_GITHUB_TOKEN, optional): installs through the API, also by hand.
+if [ -n "${TEST_GITHUB_TOKEN:-}" ]; then
+	(cd "$T/old" && sh "$T/fake-install.sh")
+	(umask 077 && printf '%s\n' "$TEST_GITHUB_TOKEN" >"$R/etc/devotion/github-token")
+	touch "$cfg/run-now"
+	run
+	[ "$(state)" = ok ] && [ "$(installed)" = "$latest" ] && ok "installed $latest through the API with a token" || bad "token install ($(state), $(installed))"
+	(cd "$T/old" && sh "$T/fake-install.sh")
+	run "$latest" && [ "$(installed)" = "$latest" ] && ok "by hand through the API" || bad "by hand with a token"
+	[ ! -e "$R/var/cache/devotion-update/.auth" ] && ok "header file removed" || bad "header file left"
+else
+	echo "SKIP: installing with a token (set TEST_GITHUB_TOKEN)"
+fi
+echo clear >"$cfg/github-token"
+run || true
+[ ! -e "$R/etc/devotion/github-token" ] && ok "clear removes the token" || bad "clear"
 echo "all updater checks passed"

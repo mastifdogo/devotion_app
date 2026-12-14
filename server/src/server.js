@@ -888,9 +888,20 @@ export function createServer({ config, db, settings, gmail, pipeline, tts, updat
 	});
 
 	// The Updates page: what the root updater last did, and the automatic-updates switch.
-	const updateView = async () => ({ version: config.version, can_install: updater.canInstall(), auto: await updater.autoOn(), last_run: await updater.lastRun() });
+	const updateView = async () => ({
+		version: config.version, can_install: updater.canInstall(), auto: await updater.autoOn(), last_run: await updater.lastRun(),
+		token: await updater.tokenState(), token_set: settings.get('github_token') !== '',
+	});
 	route('GET', /^\/admin\/api\/update\/status$/, async (req, res) => {
 		requireAdmin(req);
+		send(res, 200, await updateView());
+	});
+	// A read-only GitHub token, needed once the repository is private: { token } saves it, { clear: true } removes it.
+	route('POST', /^\/admin\/api\/update\/token$/, async (req, res) => {
+		requireAdmin(req);
+		const { token, clear } = await readJson(req);
+		if (clear !== true && (typeof token !== 'string' || token.trim() === '')) throw new HttpError(400, 'Send token, or clear: true.');
+		await updater.saveToken(clear === true ? '' : token);
 		send(res, 200, await updateView());
 	});
 	route('POST', /^\/admin\/api\/update\/auto$/, async (req, res) => {
