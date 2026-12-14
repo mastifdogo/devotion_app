@@ -20,15 +20,16 @@ APP_USER_UID=990 # fixed, so a host directory can be chown'ed for it (100000 + t
 #   dbus          systemctl     iproute2, ifupdown, isc-dhcp-client   Proxmox's network setup
 #   lame          encodes the voice engine's output to MP3
 #   curl, jq      the updater downloads releases with them
-#   caddy         HTTPS in front of the server (deploy/devotion-tls); openssl
-#                 prints the root certificate's fingerprint
-PACKAGES=(systemd-sysv dbus login iproute2 iputils-ping ifupdown isc-dhcp-client openssh-server ca-certificates curl jq lame less nano procps tzdata caddy openssl)
+#   openssl       prints the HTTPS root certificate's fingerprint (Caddy itself
+#                 is the Caddy project's package: deploy/caddy-install.sh)
+PACKAGES=(systemd-sysv dbus login iproute2 iputils-ping ifupdown isc-dhcp-client openssh-server ca-certificates curl jq lame less nano procps tzdata openssl)
 UNITS=("$APP-firstboot.service" "$APP.service" caddy.service "$APP-update.path" "$APP-update.timer")
 # Files that must exist in the finished image; the build fails if one is missing.
 REQUIRE=(usr/bin/login sbin/init usr/bin/lame usr/bin/jq usr/bin/curl "usr/local/bin/$APP" "usr/local/sbin/$APP-firstboot" "usr/local/sbin/$APP-update"
 	"opt/$APP/current/node/bin/node" "opt/$APP/current/server/src/main.js" "etc/$APP/$APP.env" "etc/$APP/update-repo" opt/piper/piper
 	"usr/local/share/$APP/voices/en_US-lessac-medium.onnx" usr/bin/caddy usr/bin/openssl "usr/local/sbin/$APP-tls"
-	"usr/local/share/$APP/motd.sh" "etc/systemd/system/caddy.service.d/$APP.conf")
+	"usr/local/share/$APP/motd.sh" "etc/systemd/system/caddy.service.d/$APP.conf"
+	"usr/local/share/$APP/caddy-install.sh")
 
 SUITE=trixie # Debian 13
 ARCH=amd64
@@ -126,6 +127,7 @@ made_resolv=0
 if [ ! -s "\$root/etc/resolv.conf" ]; then cp /etc/resolv.conf "\$root/etc/resolv.conf"; made_resolv=1; fi
 in_root env APP_UID=$APP_USER_UID sh /opt/$APP-release/deploy/install.sh
 [ "\$made_resolv" = 1 ] && rm -f "\$root/etc/resolv.conf"
+in_root sh /usr/local/share/$APP/caddy-install.sh --check || { echo "the image does not have the pinned Caddy" >&2; exit 1; }
 rm -rf "\$root/opt/$APP-release"
 
 # First-boot provisioning, and the application waits for it.

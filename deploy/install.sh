@@ -25,15 +25,14 @@ src=$(cd "$(dirname "$0")/.." && pwd)
 [ -f "$src/VERSION" ] && [ -x "$src/node/bin/node" ] && [ -f "$src/server/src/main.js" ] || die "$src is not an unpacked release"
 version=$(cat "$src/VERSION")
 
-# HTTPS needs Caddy (deploy/devotion-tls). On an install from before HTTPS it
-# is added here, first, so that if apt fails nothing has changed and the
-# updater keeps the running version. Never while the template is built (no
-# systemd there): its package list has Caddy already.
-if [ -d /run/systemd/system ] && ! command -v caddy >/dev/null 2>&1; then
-	echo "install: installing Caddy (HTTPS)"
-	export DEBIAN_FRONTEND=noninteractive
-	apt-get update -q >/dev/null || die "apt-get update failed; nothing was changed"
-	apt-get install -y -q --no-install-recommends caddy openssl >/dev/null || die "could not install Caddy; nothing was changed"
+# HTTPS needs Caddy (deploy/devotion-tls): the Caddy project's own package,
+# pinned by version and checksum (deploy/caddy-install.sh), not Debian's much
+# older one. Done first: on an install from before HTTPS, if the download
+# fails nothing has changed and the updater keeps the running version; an
+# install that has Caddy already keeps it and is upgraded next time.
+if ! sh "$src/deploy/caddy-install.sh"; then
+	command -v caddy >/dev/null 2>&1 || die "Caddy could not be installed; nothing was changed"
+	echo "install: WARNING: Caddy was not upgraded; the installed one is kept" >&2
 fi
 
 if ! id "$APP" >/dev/null 2>&1; then
@@ -62,6 +61,7 @@ install -m 0755 "$src/deploy/devotion-update.sh" "/usr/local/sbin/$APP-update"
 install -m 0755 "$src/deploy/devotion-tls" "/usr/local/sbin/$APP-tls"
 install -d -m 0755 "/usr/local/share/$APP"
 install -m 0755 "$src/deploy/devotion-motd.sh" "/usr/local/share/$APP/motd.sh"
+install -m 0755 "$src/deploy/caddy-install.sh" "/usr/local/share/$APP/caddy-install.sh"
 # Caddy in front of the server: Debian's unit, pointed at our Caddyfile.
 install -d /etc/systemd/system/caddy.service.d
 install -m 0644 "$src/deploy/caddy-devotion.conf" "/etc/systemd/system/caddy.service.d/$APP.conf"

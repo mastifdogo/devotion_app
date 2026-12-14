@@ -414,7 +414,7 @@ one refuse (not just warn) for 30 days until it is (HSTS).
 **`bind: permission denied`** in `journalctl -u caddy`: the container needs
 nesting (`pct set <ctid> --features nesting=1`, then reboot it).
 
-**The update that brings HTTPS** installs Caddy from Debian (if that fails,
+**The update that brings HTTPS** installs Caddy (the Caddy project's own package, pinned to 2.11.9; if that fails,
 nothing changes and the old version keeps running), creates the CA and moves
 the server behind it: `http://<address>:8787/` stops answering. Update the
 Android app first (it then finds the server either way), and install the root
