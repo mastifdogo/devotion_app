@@ -279,12 +279,12 @@ private fun ServerSection(vm: MainViewModel) {
         modifier = Modifier.fillMaxWidth(),
     )
     Spacer(modifier = Modifier.height(4.dp))
-    val effective = vm.effectiveServerUrl
+    val candidates = vm.serverCandidates
     Text(
-        text = if (effective.isEmpty()) {
-            "Type the IP address or name of the computer the Devotion server runs on."
-        } else {
-            "The app connects to $effective"
+        text = when (candidates.size) {
+            0 -> "Type the IP address or name of the computer the Devotion server runs on."
+            1 -> "The app connects to ${candidates[0]}"
+            else -> "The app connects to ${candidates[0]} (or ${candidates[1]}, a server from before HTTPS)"
         },
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,

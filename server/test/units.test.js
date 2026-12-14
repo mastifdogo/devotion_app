@@ -11,7 +11,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { BibleAudio } from '../src/bibleaudio.js';
 import { Wallpapers } from '../src/wallpapers.js';
-import { clientKey } from '../src/server.js';
+import { clientAddress, clientKey } from '../src/server.js';
 
 const b64 = (s) => Buffer.from(s).toString('base64url');
 
@@ -262,4 +262,14 @@ test('bible audio: only so many chapters wait to be read for listeners at once',
 	assert.equal(waiting.length, 8);
 	for (const stop of waiting) stop();
 	await new Promise((r) => setTimeout(r, 5));
+});
+
+test('clientAddress: X-Forwarded-For only from this machine (Caddy), and only its last entry', () => {
+	const req = (remote, xff) => ({ socket: { remoteAddress: remote }, headers: xff === undefined ? {} : { 'x-forwarded-for': xff } });
+	assert.equal(clientAddress(req('192.168.1.9', '10.0.0.1')), '192.168.1.9');
+	assert.equal(clientAddress(req('127.0.0.1', '192.168.1.9')), '192.168.1.9');
+	assert.equal(clientAddress(req('::1', '6.6.6.6, 192.168.1.9')), '192.168.1.9');
+	assert.equal(clientAddress(req('::ffff:127.0.0.1', ['6.6.6.6', '192.168.1.9'])), '192.168.1.9');
+	assert.equal(clientAddress(req('127.0.0.1')), '127.0.0.1');
+	assert.equal(clientAddress(req('127.0.0.1', 'nonsense')), '127.0.0.1');
 });

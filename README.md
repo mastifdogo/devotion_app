@@ -31,7 +31,10 @@ Gmail ──(OAuth, read-only)──▶ server ──▶ Claude: email → entri
    github.com.
 2. *Create CT* from it: **Unprivileged**, **Nesting on** (Options → Features),
    1 GB memory, 8 GB disk. Start it.
-3. Open `http://<container-address>:8787/` in a browser. The start page
+3. Install the container's root certificate on your computer and phone
+   (see [HTTPS](#https): download `http://<container-address>/ca.crt` and
+   compare its fingerprint with the one on the console), then open
+   `https://<container-address>/` in a browser. The start page
    offers **Continue to Devotion** (read and listen in the browser) and the
    **admin panel**. The address is shown
    on the container's console, above the login prompt; there is no need to
@@ -322,7 +325,12 @@ about 300 MB.
 ## The Android app
 
 Install the APK from the release page and type in the server's address (just
-the IP address is enough). There is no password or token: the app asks each
+the IP address is enough). The app tries HTTPS first and falls back to
+`http://<address>:8787` for a server from before HTTPS, so an address saved
+in an older version keeps working after the server moves (with its notes,
+progress and audio). It trusts the server's certificate once the server's
+root certificate is installed on the phone ([HTTPS](#https)); until then it
+says how. There is no password or token: the app asks each
 new person for their name and keeps their highlights and notes under that
 profile, on the server, so they follow the person to another device. Because
 there is no login, anyone on the network who knows the address can read the
@@ -346,6 +354,71 @@ Bible tab was last open in. The app remembers the chapter autoplay reached
 Bible; a chapter stopped part-way is taken up again at the verse it was in.
 Chapters played by hand in the Bible tab do not move that place. Settings
 shows it, with *Start over*.
+
+## HTTPS
+
+The server is reached only over HTTPS, the same set-up as DMS and Ledger.
+Inside the container, Caddy listens on ports 80 and 443 and passes requests
+to the server, which listens on `127.0.0.1:8787` and nowhere else. Its
+certificate comes from a certificate authority (CA) that Caddy creates **in
+your container, at its first start** (or, in a container from before HTTPS,
+when the update that brings it is installed). No two containers share one,
+the template has none, and nothing outside your network is involved.
+
+Each device (computer, phone) trusts this CA's root once:
+
+1. **Read the fingerprint on the console.** It is shown above the login
+   prompt and in the login message, and `devotion-tls fingerprint` prints it
+   (`pct exec <ctid> -- devotion-tls fingerprint` from the Proxmox host).
+   It looks like `3B:9F:…:A1`.
+2. **Download the root** over plain http, on purpose:
+   `http://<container-address>/ca.crt`. It is the only thing served without
+   HTTPS; it is a certificate, not a key.
+3. **Compare, then install it as a trusted root:**
+   - **Android** (the app and Chrome): Settings → Security → Encryption &
+     credentials → Install a certificate → CA certificate, and pick the file.
+     Trusted credentials → User shows its fingerprint. Android then shows
+     "network may be monitored": that is the normal result of adding a CA.
+   - **Windows**: `certutil -hashfile devotion-root.crt SHA256`, then
+     double-click → Install Certificate → Local Machine → Trusted Root
+     Certification Authorities.
+   - **macOS**: `openssl x509 -in devotion-root.crt -noout -fingerprint -sha256`, then
+     `sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain devotion-root.crt`.
+   - **iPhone**: open the address in Safari, install the profile (Settings →
+     General → VPN & Device Management), then switch on full trust for it
+     under Settings → General → About → Certificate Trust Settings.
+   - **Firefox** keeps its own list: Settings → Privacy & Security →
+     Certificates → View Certificates → Authorities → Import.
+
+> This root can sign a certificate for any name, not only this server's.
+> Its key lives in the container
+> (`/var/lib/caddy/.local/share/caddy/pki/authorities/local/root.key`):
+> keep the container to yourself, and remove the root from a device when you
+> stop using Devotion.
+
+**Names.** A certificate is valid only for the names it lists: first start
+lists the container's hostname, `<hostname>.lan` and its IP addresses, and an
+address it gets later (a new DHCP lease, Tailscale) is added when Caddy next
+starts. By hand: `devotion-tls names`, `devotion-tls add-name NAME`,
+`devotion-tls remove-name NAME`. They are kept in `TLS_NAMES` in
+`/etc/devotion/devotion.env`; `/etc/caddy/devotion/Caddyfile` is rewritten
+from them (never edit it by hand).
+
+**Renewals** are Caddy's: the root lasts 10 years, the certificates devices
+see 12 hours, renewed by themselves. The container's clock must be right.
+
+**Backups never hold the CA's key**, so a container rebuilt from the template
+has a new root that every device trusts again. Browsers that visited the old
+one refuse (not just warn) for 30 days until it is (HSTS).
+
+**`bind: permission denied`** in `journalctl -u caddy`: the container needs
+nesting (`pct set <ctid> --features nesting=1`, then reboot it).
+
+**The update that brings HTTPS** installs Caddy from Debian (if that fails,
+nothing changes and the old version keeps running), creates the CA and moves
+the server behind it: `http://<address>:8787/` stops answering. Update the
+Android app first (it then finds the server either way), and install the root
+on each device.
 
 ## Updates
 

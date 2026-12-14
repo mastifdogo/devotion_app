@@ -20,12 +20,15 @@ APP_USER_UID=990 # fixed, so a host directory can be chown'ed for it (100000 + t
 #   dbus          systemctl     iproute2, ifupdown, isc-dhcp-client   Proxmox's network setup
 #   lame          encodes the voice engine's output to MP3
 #   curl, jq      the updater downloads releases with them
-PACKAGES=(systemd-sysv dbus login iproute2 iputils-ping ifupdown isc-dhcp-client openssh-server ca-certificates curl jq lame less nano procps tzdata)
-UNITS=("$APP-firstboot.service" "$APP.service" "$APP-update.path" "$APP-update.timer")
+#   caddy         HTTPS in front of the server (deploy/devotion-tls); openssl
+#                 prints the root certificate's fingerprint
+PACKAGES=(systemd-sysv dbus login iproute2 iputils-ping ifupdown isc-dhcp-client openssh-server ca-certificates curl jq lame less nano procps tzdata caddy openssl)
+UNITS=("$APP-firstboot.service" "$APP.service" caddy.service "$APP-update.path" "$APP-update.timer")
 # Files that must exist in the finished image; the build fails if one is missing.
 REQUIRE=(usr/bin/login sbin/init usr/bin/lame usr/bin/jq usr/bin/curl "usr/local/bin/$APP" "usr/local/sbin/$APP-firstboot" "usr/local/sbin/$APP-update"
 	"opt/$APP/current/node/bin/node" "opt/$APP/current/server/src/main.js" "etc/$APP/$APP.env" "etc/$APP/update-repo" opt/piper/piper
-	"usr/local/share/$APP/voices/en_US-lessac-medium.onnx")
+	"usr/local/share/$APP/voices/en_US-lessac-medium.onnx" usr/bin/caddy usr/bin/openssl "usr/local/sbin/$APP-tls"
+	"usr/local/share/$APP/motd.sh" "etc/systemd/system/caddy.service.d/$APP.conf")
 
 SUITE=trixie # Debian 13
 ARCH=amd64
@@ -144,6 +147,19 @@ for f in ${REQUIRE[*]}; do need "\$f"; done
 for u in ${UNITS[*]}; do
 	in_root systemctl is-enabled "\$u" >/dev/null || { echo "\$u is not enabled in the image" >&2; exit 1; }
 done
+
+# HTTPS: Caddy may open 80 and 443 as its own user, and no certificate
+# authority is in the image. Running caddy, even "caddy validate", creates
+# one: nothing in the build may do that (first boot does, in each container).
+[ "\$(in_root id -un caddy)" = caddy ] || { echo "the image has no caddy user" >&2; exit 1; }
+in_root sh -c 'grep -q "^AmbientCapabilities=.*CAP_NET_BIND_SERVICE" /usr/lib/systemd/system/caddy.service /lib/systemd/system/caddy.service 2>/dev/null' ||
+	{ echo "caddy.service does not grant CAP_NET_BIND_SERVICE" >&2; exit 1; }
+for d in var/lib/caddy/.local var/lib/caddy/.config root/.local/share/caddy root/.config/caddy; do
+	[ ! -e "\$root/\$d" ] || { echo "the image contains Caddy data (/\$d): a certificate authority must never be built in" >&2; exit 1; }
+done
+if find "\$root/var/lib/caddy" "\$root/root" "\$root/etc/caddy" \\( -name '*.key' -o -name 'root.crt' -o -name 'intermediate.crt' \\) 2>/dev/null | grep -q .; then
+	echo "the image contains certificate or key files under /var/lib/caddy, /root or /etc/caddy" >&2; exit 1
+fi
 
 # The real thing, end to end: the server's own runtime starts, and the voice
 # engine turns a sentence into an MP3, as the service user.

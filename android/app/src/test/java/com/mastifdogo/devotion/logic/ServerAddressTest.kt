@@ -39,4 +39,25 @@ class ServerAddressTest {
         assertEquals(ServerAddress.key("NAS.local"), ServerAddress.key("nas.local"))
         assertEquals("none", ServerAddress.key(""))
     }
+
+    @Test
+    fun candidates_triesHttpsFirstForTheDefaultAddress() {
+        assertEquals(listOf("https://192.168.1.50", "http://192.168.1.50:8787"), ServerAddress.candidates("192.168.1.50"))
+        assertEquals(listOf("https://192.168.1.50", "http://192.168.1.50:8787"), ServerAddress.candidates("http://192.168.1.50:8787/"))
+        assertEquals(listOf("https://host/devotion", "http://host:8787/devotion"), ServerAddress.candidates("host/devotion"))
+        assertEquals(listOf("https://[fe80::1]", "http://[fe80::1]:8787"), ServerAddress.candidates("[fe80::1]"))
+    }
+
+    @Test
+    fun candidates_keepsWhatWasSpelledOut() {
+        assertEquals(listOf("https://devotion.example.com"), ServerAddress.candidates("https://devotion.example.com"))
+        assertEquals(listOf("http://192.168.1.50:9000"), ServerAddress.candidates("192.168.1.50:9000"))
+        assertEquals(emptyList<String>(), ServerAddress.candidates(""))
+    }
+
+    @Test
+    fun key_staysTheSameWhenTheServerMovesToHttps() {
+        // The identity is the address as typed, not where requests end up going.
+        assertEquals("http___192_168_1_50_8787", ServerAddress.key("192.168.1.50"))
+    }
 }

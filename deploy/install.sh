@@ -25,6 +25,17 @@ src=$(cd "$(dirname "$0")/.." && pwd)
 [ -f "$src/VERSION" ] && [ -x "$src/node/bin/node" ] && [ -f "$src/server/src/main.js" ] || die "$src is not an unpacked release"
 version=$(cat "$src/VERSION")
 
+# HTTPS needs Caddy (deploy/devotion-tls). On an install from before HTTPS it
+# is added here, first, so that if apt fails nothing has changed and the
+# updater keeps the running version. Never while the template is built (no
+# systemd there): its package list has Caddy already.
+if [ -d /run/systemd/system ] && ! command -v caddy >/dev/null 2>&1; then
+	echo "install: installing Caddy (HTTPS)"
+	export DEBIAN_FRONTEND=noninteractive
+	apt-get update -q >/dev/null || die "apt-get update failed; nothing was changed"
+	apt-get install -y -q --no-install-recommends caddy openssl >/dev/null || die "could not install Caddy; nothing was changed"
+fi
+
 if ! id "$APP" >/dev/null 2>&1; then
 	groupadd --system --gid "$APP_UID" "$APP"
 	useradd --system --uid "$APP_UID" --gid "$APP" --home-dir "/var/lib/$APP" --no-create-home --shell /usr/sbin/nologin "$APP"
@@ -48,6 +59,13 @@ install -d -m 0750 -o "$APP" -g "$APP" "/var/lib/$APP"
 install -d -m 0750 -o root -g "$APP" "/etc/$APP"
 install -m 0755 "$src/deploy/devotion-cli.sh" "/usr/local/bin/$APP"
 install -m 0755 "$src/deploy/devotion-update.sh" "/usr/local/sbin/$APP-update"
+install -m 0755 "$src/deploy/devotion-tls" "/usr/local/sbin/$APP-tls"
+install -d -m 0755 "/usr/local/share/$APP"
+install -m 0755 "$src/deploy/devotion-motd.sh" "/usr/local/share/$APP/motd.sh"
+# Caddy in front of the server: Debian's unit, pointed at our Caddyfile.
+install -d /etc/systemd/system/caddy.service.d
+install -m 0644 "$src/deploy/caddy-devotion.conf" "/etc/systemd/system/caddy.service.d/$APP.conf"
+install -d -m 0755 "/etc/caddy/$APP"
 for unit in "$APP.service" "$APP-update.service" "$APP-update.path" "$APP-update.timer"; do
 	install -m 0644 "$src/deploy/$unit" "/etc/systemd/system/$unit"
 done
@@ -71,6 +89,10 @@ fi
 if [ ! -f "/etc/$APP/$APP.env" ]; then
 	cat >"/etc/$APP/$APP.env" <<ENV
 PORT=8787
+# Caddy answers on ports 80 and 443 in front of the server ($APP-tls).
+HOST=127.0.0.1
+# Names and addresses the HTTPS certificate covers, written at first boot.
+TLS_NAMES=
 DATA_DIR=/var/lib/$APP
 UPDATE_CONFIG_DIR=/var/lib/$APP/update-config
 GITHUB_REPO=$(cat "/etc/$APP/update-repo")
@@ -117,8 +139,34 @@ if [ -d /run/systemd/system ] && [ ! -e "/root/$APP-admin-password" ]; then
 	fi
 fi
 
+# HTTPS on a running system (never in the template: first boot does it there,
+# so that every container has its own certificate authority). On an install
+# from before HTTPS this creates the authority, writes the certificate's names
+# and moves the server to 127.0.0.1 (restarted below); on one that has HTTPS
+# already it changes nothing.
+tls_new=no
+if [ -d /run/systemd/system ] && command -v caddy >/dev/null 2>&1; then
+	[ -s "/etc/caddy/$APP/Caddyfile" ] || tls_new=yes
+	if out=$("/usr/local/sbin/$APP-tls" setup 2>&1); then
+		echo "$out" | sed 's/^/install: /'
+	else
+		echo "install: WARNING: HTTPS could not be set up: $out" >&2
+		echo "install: fix it, then run: $APP-tls setup && systemctl restart caddy $APP" >&2
+		tls_new=failed
+	fi
+fi
+
 if [ -d /run/systemd/system ]; then
 	systemctl daemon-reload
+	systemctl enable caddy.service >/dev/null 2>&1 || true
+	if [ "$tls_new" = yes ] || ! systemctl is-active --quiet caddy; then
+		[ "$tls_new" = failed ] || systemctl restart caddy.service || echo "install: WARNING: Caddy did not start: journalctl -u caddy" >&2
+	fi
+	sh "/usr/local/share/$APP/motd.sh" || true
+	if [ "$tls_new" = yes ]; then
+		echo "install: the server is now at $("/usr/local/sbin/$APP-tls" url) (the old http://...:8787/ address stops answering)."
+		echo "install: install its root certificate on each device: http://$("/usr/local/sbin/$APP-tls" names | head -n1)/ca.crt  SHA-256 $("/usr/local/sbin/$APP-tls" fingerprint)"
+	fi
 	# reenable: an older path unit was wanted by multi-user.target, this one by paths.target.
 	systemctl reenable "$APP-update.path" "$APP-update.timer" >/dev/null 2>&1
 	systemctl start "$APP-update.path" "$APP-update.timer"
@@ -126,6 +174,6 @@ if [ -d /run/systemd/system ]; then
 	systemctl restart "$APP.service"
 else
 	# In the template's image (no systemd running): enabled for the container's first start.
-	systemctl enable "$APP-update.path" "$APP-update.timer" "$APP.service" >/dev/null 2>&1 || true
+	systemctl enable "$APP-update.path" "$APP-update.timer" "$APP.service" caddy.service >/dev/null 2>&1 || true
 fi
 echo "install: $APP $version installed"

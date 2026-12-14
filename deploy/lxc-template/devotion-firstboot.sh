@@ -1,9 +1,10 @@
 #!/bin/sh
 # First boot of a container made from the template. Installed as
 # /usr/local/sbin/devotion-firstboot and run once by devotion-firstboot.service,
-# before devotion.service. It gives the container its own SSH host keys and
-# first admin password, checks the data directory, puts the address of the
-# setup page on the console, and asks the updater to install the newest release.
+# before devotion.service. It gives the container its own SSH host keys, first
+# admin password and HTTPS certificate authority, checks the data directory,
+# puts the address of the setup page and the root certificate's fingerprint on
+# the console, and asks the updater to install the newest release.
 # Nobody chooses the admin password in the browser before signing in: the
 # first one is generated here into a root-only file, and the admin must choose
 # their own at the first sign-in.
@@ -15,8 +16,6 @@ APP=devotion
 # Not in the data directory: that may be a mount shared with an older container.
 STATE=/etc/$APP/provisioned
 DATA_DIR=/var/lib/$APP
-PORT=$(sed -n 's/^PORT=//p' "/etc/$APP/$APP.env" 2>/dev/null | tail -n1)
-PORT=${PORT:-8787}
 
 log() { echo "$APP-firstboot: $*"; }
 [ -f "$STATE" ] && { log "already provisioned"; exit 0; }
@@ -40,41 +39,22 @@ if pw=$("/usr/local/bin/$APP" init-admin-password); then
 	if [ -n "$pw" ]; then
 		(umask 077 && printf '%s\n' "$pw" >"$PW_FILE")
 		log "the first admin password is in $PW_FILE"
-		login_note="the password in $PW_FILE; you then choose your own"
-		issue_note="The first admin password is in $PW_FILE
-  (from the Proxmox host: pct exec <container number> -- cat $PW_FILE)"
-	else
-		login_note="the one already set (the data directory has been used before)"
-		issue_note="Sign in with the admin password set before."
 	fi
 else
 	log "WARNING: could not make the first admin password (see above); run: $APP reset-admin-password"
-	login_note="none yet: run  $APP reset-admin-password"
-	issue_note="No admin password yet: run  $APP reset-admin-password"
 fi
 
-# Shown above the console's login prompt. \4 is replaced by this container's
-# address each time the prompt is drawn.
-cat >/etc/issue <<ISSUE
-Debian GNU/Linux \\n \\l
+# HTTPS: the certificate's names (hostname, <hostname>.lan, its addresses),
+# Caddy's configuration and this container's own certificate authority, made
+# here and never in the template. The server moves to 127.0.0.1; Caddy, which
+# starts after this, answers on ports 80 and 443.
+log "setting up HTTPS"
+$APP-tls setup
+[ -s /var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt ] || { log "Caddy did not create its certificate authority"; exit 1; }
 
-  Devotion server: set it up in a web browser at
-      http://\\4:$PORT/
-  $issue_note
-
-ISSUE
-
-cat >/etc/motd <<MOTD
-
-  Devotion server
-  Setup and settings:  http://<this container's address>:$PORT/   (address: hostname -I)
-  Admin password:      $login_note
-  Logs:                journalctl -u $APP -f
-  Data:                $DATA_DIR
-  Forgot the admin password:  $APP reset-admin-password   (shows a new one to sign in with)
-  Updates:             journalctl -u $APP-update   (status: $DATA_DIR/update-status/status.json)
-
-MOTD
+# Where the server is, and the root's fingerprint, in /etc/motd and above the
+# console's login prompt.
+sh /usr/local/share/$APP/motd.sh
 
 # The template may be months old: ask the updater for the newest release now.
 # devotion-update.path starts it as soon as the file appears; it waits for the

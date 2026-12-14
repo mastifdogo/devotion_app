@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The Devotion server answers over HTTPS with a certificate from a certificate
+  authority made in its own container (README, "HTTPS"). Its root is installed on
+  the phone as a user certificate (Settings → Security → Install a certificate →
+  CA certificate), which Android apps ignore unless they say otherwise: this
+  says otherwise. Plain http stays allowed for servers from before HTTPS.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="user" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

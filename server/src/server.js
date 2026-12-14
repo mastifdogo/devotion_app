@@ -154,9 +154,22 @@ export function annotationWins(stored, incoming) {
 }
 
 /**
- * Who is asking, for counting wrong passwords: the address the connection comes from
- * (an IPv6 address by its /64, which is what one machine gets). Forwarding headers are
- * not believed: anyone can write them.
+ * The visitor's address. In a container the server listens on 127.0.0.1 behind Caddy
+ * (deploy/devotion-tls), which puts the visitor's address in X-Forwarded-For, replacing
+ * whatever the visitor sent there. So that header counts only on a connection from this
+ * machine, and only its last entry; from anywhere else nobody's word is taken for it.
+ */
+export function clientAddress(req) {
+	const direct = req.socket?.remoteAddress || '';
+	if (!/^(::ffff:)?127\.0\.0\.1$|^::1$/.test(direct)) return direct;
+	const header = req.headers?.['x-forwarded-for'];
+	const last = String(Array.isArray(header) ? header[header.length - 1] : header || '').split(',').pop().trim();
+	return /^[0-9a-fA-F.:]{2,45}$/.test(last) ? last : direct;
+}
+
+/**
+ * Who is asking, for counting wrong passwords: the visitor's address (clientAddress;
+ * an IPv6 address by its /64, which is what one machine gets).
  */
 export function clientKey(address) {
 	const a = String(address || '').toLowerCase().replace(/^::ffff:(?=\d+\.\d+\.\d+\.\d+$)/, '').replace(/%.*$/, '');
@@ -237,7 +250,7 @@ export function createServer({ config, db, settings, gmail, pipeline, tts, updat
 	// the address waits (30 s, doubling to 15 minutes) before any password of its is looked at again.
 	// Checked right before a password is, so sending many guesses at once gains nothing.
 	const mayGuess = (req) => {
-		const g = guesses.get(clientKey(req.socket.remoteAddress));
+		const g = guesses.get(clientKey(clientAddress(req)));
 		const wait = g ? g.until - clock() : 0;
 		if (wait <= 0) return;
 		const text = wait > 90_000 ? `${Math.ceil(wait / 60_000)} minutes` : `${Math.ceil(wait / 1000)} seconds`;
@@ -248,7 +261,7 @@ export function createServer({ config, db, settings, gmail, pipeline, tts, updat
 		// Addresses not heard from for a day are forgotten (and all of them, should the list ever grow absurdly).
 		for (const [k, g] of guesses) if (g.until < t && t - g.seen > 86_400_000) guesses.delete(k);
 		if (guesses.size > 10_000) guesses.clear();
-		const key = clientKey(req.socket.remoteAddress);
+		const key = clientKey(clientAddress(req));
 		const g = guesses.get(key) || { count: 0, until: 0, seen: t };
 		g.count++;
 		g.seen = t;
@@ -256,7 +269,7 @@ export function createServer({ config, db, settings, gmail, pipeline, tts, updat
 		guesses.set(key, g);
 		await new Promise((r) => setTimeout(r, Math.min(g.count, 10) * loginDelayMs));
 	};
-	const rightGuess = (req) => guesses.delete(clientKey(req.socket.remoteAddress));
+	const rightGuess = (req) => guesses.delete(clientKey(clientAddress(req)));
 
 	const sessionId = (req) => /(?:^|;\s*)sid=([A-Za-z0-9_-]+)/.exec(req.headers.cookie || '')?.[1];
 	// Signed in with a generated password: only choosing a new one (and logging out) is allowed.

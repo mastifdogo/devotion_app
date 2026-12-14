@@ -219,9 +219,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val isServerConfigured: Boolean
         get() = ServerAddress.normalize(serverUrl).isNotEmpty()
 
-    /** The address requests really go to, e.g. "http://192.168.1.50:8787" ("" when none). */
-    val effectiveServerUrl: String
-        get() = ServerAddress.normalize(serverUrl)
+    /**
+     * Where requests may go, in the order tried, e.g. ["https://192.168.1.50",
+     * "http://192.168.1.50:8787"] (empty when no address is set); see [ServerAddress.candidates].
+     */
+    val serverCandidates: List<String>
+        get() = ServerAddress.candidates(serverUrl)
 
     private val serverKey: String
         get() = ServerAddress.key(serverUrl)
@@ -298,7 +301,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     if (!health.ok) throw IllegalStateException("The server reports it is not healthy.")
                     val entries = api.entries(url, null)
                     val count = entries.entries.count { !it.deleted }
-                    "Connected to ${ServerAddress.normalize(url)}. Server version ${health.version ?: "unknown"}, $count entries."
+                    "Connected to ${ApiClient.resolveBaseUrl(url)}. Server version ${health.version ?: "unknown"}, $count entries."
                 }
             } catch (e: CancellationException) {
                 throw e
