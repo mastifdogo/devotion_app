@@ -14,7 +14,7 @@ import { Extractor } from '../src/extract.js';
 import { Tts, wavFile } from '../src/tts.js';
 import { Pipeline } from '../src/pipeline.js';
 import { Updater } from '../src/update.js';
-import { createServer } from '../src/server.js';
+import { createServer, hashPassword } from '../src/server.js';
 import { Voices } from '../src/voices.js';
 import { Bibles } from '../src/bibles.js';
 import { BibleAudio, chapterParts } from '../src/bibleaudio.js';
@@ -28,12 +28,14 @@ const b64 = (s) => Buffer.from(s).toString('base64url');
 const json = (body, status = 200, headers = {}) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } });
 const quiet = { info() {}, error() {} };
 
-async function setup(t, { extractResult, github, m1 } = {}) {
+async function setup(t, { extractResult, github, m1, password = 'correct horse' } = {}) {
 	const dir = mkdtempSync(path.join(tmpdir(), 'devotion-test-'));
 	const audioDir = path.join(dir, 'audio');
-	const config = { version: '1.0.0', port: 0, dataDir: dir, adminPassword: '', githubRepo: 'o/r', updateConfigDir: path.join(dir, 'update-config'), env: {} };
+	const config = { version: '1.0.0', port: 0, dataDir: dir, adminPassword: '', githubRepo: 'o/r', updateConfigDir: path.join(dir, 'update-config'), updateStatusDir: path.join(dir, 'update-status'), env: {} };
 	const db = openDb(dir);
 	const settings = new Settings(db, {});
+	// The admin password a server has once its admin has chosen their own (null: a server with none yet).
+	if (password) settings.set('admin_password_hash', hashPassword(password));
 	const calls = { google: [], claude: [], run: [], github: [], web: [], speech: [] };
 	const mails = {
 		m1: { id: 'm1', internalDate: '1763200000000', payload: { mimeType: 'text/html', headers: [{ name: 'Subject', value: m1?.subject ?? 'Daily <b>bread</b>' }, { name: 'From', value: 'daily@example.org' }], body: { data: b64(m1?.html ?? '<p>Give us this day.</p><p>Unsubscribe</p>') } } },
@@ -150,20 +152,36 @@ async function setup(t, { extractResult, github, m1 } = {}) {
 	return { call, calls, settings, db, pipeline, gmail, config, dir, audioDir, backups, archiver, base, connectGmail, wallhaven, time, bibleAudio, dropCookie: () => (cookie = '') };
 }
 
-test('first visit sets the password; afterwards only that password logs in', async (t) => {
-	const { call, dropCookie } = await setup(t);
-	assert.deepEqual(await (await call('/admin/api/session')).json(), { version: '1.0.0', needs_setup: true, logged_in: false });
+test('nobody chooses the first password in the browser: a generated one must be replaced at the first sign-in', async (t) => {
+	const { call, dropCookie, settings } = await setup(t, { password: null });
+	// A server with no password at all lets nobody in, and says how to make one.
+	assert.deepEqual(await (await call('/admin/api/session')).json(), { version: '1.0.0', no_password: true, must_change: false, min_password: 4, logged_in: false });
 	assert.equal((await call('/admin/api/state')).status, 401);
-	assert.equal((await call('/admin/api/setup', { body: { password: 'short' } })).status, 400);
-	assert.equal((await call('/admin/api/setup', { body: { password: 'correct horse' } })).status, 200);
-	assert.equal((await call('/admin/api/state')).status, 200);
-	// A second setup is refused, even without a session.
-	dropCookie();
-	assert.equal((await call('/admin/api/setup', { body: { password: 'another one!' } })).status, 409);
+	assert.equal((await call('/admin/api/setup', { body: { password: 'correct horse' } })).status, 404);
+	const none = await call('/admin/api/login', { body: { password: 'anything' } });
+	assert.equal(none.status, 409);
+	assert.match((await none.json()).error, /devotion reset-admin-password/);
+	// What "devotion init-admin-password" (first boot) leaves: a generated password that must be changed.
+	settings.set('admin_password_hash', hashPassword('generated1234'));
+	settings.set('admin_password_must_change', '1');
 	assert.equal((await call('/admin/api/login', { body: { password: 'wrong' } })).status, 401);
-	assert.equal((await call('/admin/api/login', { body: { password: 'correct horse' } })).status, 200);
+	assert.equal((await call('/admin/api/login', { body: { password: 'generated1234' } })).status, 200);
+	assert.equal((await (await call('/admin/api/session')).json()).must_change, true);
+	// Until the admin has chosen their own, nothing else answers.
+	const blocked = await call('/admin/api/state');
+	assert.equal(blocked.status, 403);
+	assert.match((await blocked.json()).error, /Choose your own password first/);
+	assert.equal((await call('/admin/api/password', { body: { current: 'generated1234', password: 'abc' } })).status, 400); // under 4 characters
+	assert.equal((await call('/admin/api/password', { body: { current: 'generated1234', password: 'generated1234' } })).status, 400); // the same one
+	assert.equal((await call('/admin/api/password', { body: { current: 'generated1234', password: 'mine' } })).status, 200);
+	assert.equal((await (await call('/admin/api/session')).json()).must_change, false);
+	assert.equal((await call('/admin/api/state')).status, 200);
+	// The generated one no longer works; the chosen one does.
+	dropCookie();
+	assert.equal((await call('/admin/api/login', { body: { password: 'generated1234' } })).status, 401);
+	assert.equal((await call('/admin/api/login', { body: { password: 'mine' } })).status, 200);
 	assert.equal((await call('/admin/api/password', { body: { current: 'nope', password: 'new password' } })).status, 403);
-	assert.equal((await call('/admin/api/password', { body: { current: 'correct horse', password: 'new password' } })).status, 200);
+	assert.equal((await call('/admin/api/password', { body: { current: 'mine', password: 'new password' } })).status, 200);
 	dropCookie();
 	assert.equal((await call('/admin/api/login', { body: { password: 'new password' } })).status, 200);
 	// Form posts (no JSON content type) are refused: a cross-site form can't drive the admin API.
@@ -197,7 +215,7 @@ test('first visit sets the password; afterwards only that password logs in', asy
 
 test('admin: wrong passwords from one address are counted, and after five it has to wait', async (t) => {
 	const { call, time, dropCookie } = await setup(t);
-	await call('/admin/api/setup', { body: { password: 'correct horse' } });
+	await call('/admin/api/login', { body: { password: 'correct horse' } });
 	dropCookie();
 	const login = (password) => call('/admin/api/login', { body: { password } });
 	// Four wrong, then the right one: let in, and the count starts again.
@@ -231,7 +249,7 @@ test('admin: wrong passwords from one address are counted, and after five it has
 
 test('settings: secrets are write-only and an empty secret keeps the saved one', async (t) => {
 	const { call, settings } = await setup(t);
-	await call('/admin/api/setup', { body: { password: 'correct horse' } });
+	await call('/admin/api/login', { body: { password: 'correct horse' } });
 	let state = await (await call('/admin/api/settings', { body: { anthropic_api_key: 'sk-secret', gmail_query: ' from:x ', check_times: 'abc', tts_provider: 'bogus', piper_voice: 'hijack', google_refresh_token: 'hijack', archive: 'maybe', archive_days: '0', tts_rate: 'fast' } })).json();
 	assert.equal(state.settings.anthropic_api_key_set, true);
 	assert.equal(state.settings.gmail_query, 'from:x');
@@ -262,7 +280,7 @@ test('settings: secrets are write-only and an empty secret keeps the saved one',
 
 test('gmail oauth, mail to entries to audio, and the app API', async (t) => {
 	const { call, calls, settings, pipeline, audioDir, dropCookie } = await setup(t);
-	await call('/admin/api/setup', { body: { password: 'correct horse' } });
+	await call('/admin/api/login', { body: { password: 'correct horse' } });
 	assert.equal((await call('/admin/api/oauth/start', { body: {} })).status, 400); // no client id yet
 	await call('/admin/api/settings', { body: { google_client_id: 'cid', google_client_secret: 'cs', gmail_keywords: 'Daily\nreceipt', gmail_query: 'from:daily@example.org', anthropic_api_key: 'sk' } });
 	settings.set('piper_model', '/voice.onnx'); // as an installed server has it: from its environment, not from the page
@@ -345,7 +363,7 @@ test('premium speech for lessons, daily readings, or both', async (t) => {
 		m1: { subject: 'Lesson 11 – Victory After Struggling', html: '<p>Lesson 11</p><p>November 15, 2026</p><p>Give us this day.</p>' },
 		extractResult: (p) => ({ entries: p.messages[0].content.includes('Receipt') ? [reading] : [lesson] }),
 	});
-	await call('/admin/api/setup', { body: { password: 'correct horse' } });
+	await call('/admin/api/login', { body: { password: 'correct horse' } });
 	await call('/admin/api/settings', { body: { google_client_id: 'cid', google_client_secret: 'cs', gmail_keywords: 'day, receipt, order', anthropic_api_key: 'sk' } });
 	settings.set('piper_model', '/voice.onnx');
 	await connectGmail();
@@ -420,7 +438,7 @@ test('a lesson is sorted from its subject, not by the model, and can be correcte
 		extractResult: (p) => (p.messages[0].content.includes('Receipt') ? { entries: [] } : { entries: [lesson] }),
 	});
 	assert.ok(!JSON.stringify(calls.claude).includes('lesson_number'));
-	await call('/admin/api/setup', { body: { password: 'correct horse' } });
+	await call('/admin/api/login', { body: { password: 'correct horse' } });
 	await call('/admin/api/settings', { body: { google_client_id: 'cid', google_client_secret: 'cs', gmail_keywords: 'day, receipt', anthropic_api_key: 'sk' } });
 	settings.set('piper_model', '/voice.onnx');
 	await connectGmail();
@@ -454,7 +472,7 @@ test('a daily reading is sorted from its subject, with its day, its week\'s less
 		m1: { subject: 'November 15, 2026 – The struggle is spiritual', html: '<p>COGICM Daily Bible Readings</p><p><b>Lesson 11 – Victory After Struggling</b><br><b>Today’s Quote:</b> “A quote.”<br><b>November 15, 2026 – The struggle is spiritual</b><br><b>2 Cor. 10:4-6</b></p><p>KJV<br>4 Give us this day.</p>' },
 		extractResult: (p) => (p.messages[0].content.includes('Receipt') ? { entries: [] } : { entries: [reading] }),
 	});
-	await call('/admin/api/setup', { body: { password: 'correct horse' } });
+	await call('/admin/api/login', { body: { password: 'correct horse' } });
 	await call('/admin/api/settings', { body: { google_client_id: 'cid', google_client_secret: 'cs', gmail_keywords: 'day, receipt', anthropic_api_key: 'sk' } });
 	settings.set('piper_model', '/voice.onnx');
 	await connectGmail();
@@ -484,7 +502,7 @@ test('wallpapers: found on Wallhaven by the admin, kept on the server, streamed 
 	const { call, calls, base, wallhaven, dropCookie } = await setup(t);
 	assert.deepEqual(await (await call('/api/wallpapers')).json(), { topics: [], wallpapers: [] });
 	assert.equal((await call('/admin/api/wallpapers/search', { body: {} })).status, 401);
-	await call('/admin/api/setup', { body: { password: 'correct horse' } });
+	await call('/admin/api/login', { body: { password: 'correct horse' } });
 	const catalog = await (await call('/admin/api/wallpapers')).json();
 	assert.equal(catalog.catalog[0].id, 'nature');
 
@@ -527,7 +545,6 @@ test('wallpapers: found on Wallhaven by the admin, kept on the server, streamed 
 	assert.equal((await call('/api/wallpapers/zzz999')).status, 404);
 
 	// "Add the top 12" skips what is already there; removing deletes the files.
-	await call('/admin/api/setup', { body: { password: 'x' } }).catch(() => {});
 	await call('/admin/api/login', { body: { password: 'correct horse' } });
 	assert.equal((await call('/admin/api/wallpapers/add-top', { body: { q: 'nature', topic: 'nature' } })).status, 202);
 	await new Promise((r) => setTimeout(r, 50));
@@ -576,7 +593,7 @@ test('as many voice engines run at once as the machine has room for, and no more
 test('a failed extraction is recorded and retried, without duplicate entries', async (t) => {
 	let fail = true;
 	const { call, pipeline, db } = await setup(t, { extractResult: () => { if (fail) throw Object.assign(new Error('boom'), { retryable: true }); return { entries: [{ title: 'T', entry_date: '2026-01-02', scripture: null, summary: null, body: 'B' }] }; } });
-	await call('/admin/api/setup', { body: { password: 'correct horse' } });
+	await call('/admin/api/login', { body: { password: 'correct horse' } });
 	await call('/admin/api/settings', { body: { google_client_id: 'cid', google_client_secret: 'cs', gmail_keywords: 'daily, receipt', anthropic_api_key: 'sk', tts_provider: 'none' } });
 	const { url } = await (await call('/admin/api/oauth/start', { body: {} })).json();
 	await call(`/oauth/callback?state=${new URL(url).searchParams.get('state')}&code=good-code`);
@@ -594,7 +611,7 @@ test('a failed extraction is recorded and retried, without duplicate entries', a
 
 test('only emails that contain a keyword are imported', async (t) => {
 	const { call, calls, pipeline, db } = await setup(t);
-	await call('/admin/api/setup', { body: { password: 'correct horse' } });
+	await call('/admin/api/login', { body: { password: 'correct horse' } });
 	await call('/admin/api/settings', { body: { google_client_id: 'cid', google_client_secret: 'cs', anthropic_api_key: 'sk', tts_provider: 'none' } });
 	const { url } = await (await call('/admin/api/oauth/start', { body: {} })).json();
 	await call(`/oauth/callback?state=${new URL(url).searchParams.get('state')}&code=good-code`);
@@ -613,7 +630,7 @@ test('update check: newer release, rate limit, missing release, install request'
 	let reply = () => json({ tag_name: 'v1.1.0', body: 'notes', html_url: 'https://github.com/o/r/releases/tag/v1.1.0' });
 	const { call, calls, config, settings } = await setup(t, { github: () => reply() });
 	assert.equal((await call('/admin/api/update/check')).status, 401);
-	await call('/admin/api/setup', { body: { password: 'correct horse' } });
+	await call('/admin/api/login', { body: { password: 'correct horse' } });
 	const found = await (await call('/admin/api/update/check')).json();
 	assert.deepEqual({ current: found.current, latest: found.latest, newer: found.newer, tag: found.tag, can_install: found.can_install }, { current: '1.0.0', latest: '1.1.0', newer: true, tag: 'v1.1.0', can_install: true });
 	assert.equal(calls.github[0].url, 'https://api.github.com/repos/o/r/releases/latest');
@@ -639,6 +656,47 @@ test('update check: newer release, rate limit, missing release, install request'
 	assert.equal((await call('/admin/api/update/install', { body: { tag: 'v1.1.0' } })).status, 202);
 	// Only an empty request: the root updater decides what to install, and never sees the token.
 	assert.equal(readFileSync(path.join(config.updateConfigDir, 'run-now'), 'utf8'), '');
+});
+
+test('updates page: what the root updater reported, and automatic updates switched on and off', async (t) => {
+	const { call, config } = await setup(t);
+	assert.equal((await call('/admin/api/update/status')).status, 401);
+	await call('/admin/api/login', { body: { password: 'correct horse' } });
+	assert.deepEqual(await (await call('/admin/api/update/status')).json(), { version: '1.0.0', can_install: true, auto: false, last_run: null });
+	// Check now: an empty request with no tag.
+	assert.equal((await call('/admin/api/update/install', { body: {} })).status, 202);
+	assert.equal(readFileSync(path.join(config.updateConfigDir, 'run-now'), 'utf8'), '');
+	// The switch writes exactly the word the updater accepts, and removes it again.
+	assert.equal((await call('/admin/api/update/auto', { body: { on: 'yes' } })).status, 400);
+	assert.equal((await (await call('/admin/api/update/auto', { body: { on: true } })).json()).auto, true);
+	assert.equal(readFileSync(path.join(config.updateConfigDir, 'auto'), 'utf8'), 'on\n');
+	assert.equal((await (await call('/admin/api/update/auto', { body: { on: false } })).json()).auto, false);
+	assert.ok(!readdirSync(config.updateConfigDir).includes('auto'));
+	// status.json as deploy/devotion-update.sh writes it; only its known fields come through.
+	mkdirSync(config.updateStatusDir, { recursive: true });
+	writeFileSync(path.join(config.updateStatusDir, 'status.json'), JSON.stringify({ state: 'ok', message: 'Up to date: v1.0.0 is installed, and the newest release is v1.0.0.', current: 'v1.0.0', latest: 'v1.0.0', installed: '', started_at: '2026-12-14T03:00:00Z', finished_at: '2026-12-14T03:00:02Z', extra: '<script>' }));
+	const { last_run } = await (await call('/admin/api/update/status')).json();
+	assert.equal(last_run.state, 'ok');
+	assert.equal(last_run.finished_at, '2026-12-14T03:00:02Z');
+	assert.equal(last_run.extra, undefined);
+	writeFileSync(path.join(config.updateStatusDir, 'status.json'), 'not json');
+	assert.equal((await (await call('/admin/api/update/status')).json()).last_run, null);
+});
+
+test('the pages share Ledger\'s stylesheet and scripts, served by the server itself', async (t) => {
+	const { call } = await setup(t);
+	for (const [file, type] of [['/app.css', 'text/css'], ['/shell.js', 'text/javascript'], ['/theme.js', 'text/javascript']]) {
+		const res = await call(file);
+		assert.equal(res.status, 200, file);
+		assert.match(res.headers.get('content-type'), new RegExp(type));
+		assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+	}
+	assert.match(await (await call('/app.css')).text(), /--accent:/);
+	for (const page of ['/', '/admin']) {
+		const html = await (await call(page)).text();
+		assert.match(html, /<link rel="stylesheet" href="\/app.css">/, page);
+		assert.match(html, /<script src="\/theme.js"><\/script>/, page);
+	}
 });
 
 test('profiles, and notes and highlights kept per profile', async (t) => {
@@ -723,7 +781,7 @@ test('profiles, and notes and highlights kept per profile', async (t) => {
 
 	// The admin page lists people and can remove one with their notes.
 	await put(sam.id, note);
-	await call('/admin/api/setup', { body: { password: 'correct horse' } });
+	await call('/admin/api/login', { body: { password: 'correct horse' } });
 	let state = await (await call('/admin/api/state')).json();
 	assert.deepEqual(state.profiles.map((p) => [p.name, p.notes]), [['Maria Lopez', 0], ['Sam', 1]]);
 	state = await (await call(`/admin/api/profiles/${sam.id}/delete`, { body: {} })).json();
@@ -734,7 +792,7 @@ test('profiles, and notes and highlights kept per profile', async (t) => {
 test('bible versions: checked, converted, listed and served to the app', async (t) => {
 	const { call, base, calls, settings, time } = await setup(t);
 	assert.equal((await call('/admin/api/bibles/tst/install', { body: {} })).status, 401);
-	await call('/admin/api/setup', { body: { password: 'correct horse' } });
+	await call('/admin/api/login', { body: { password: 'correct horse' } });
 	assert.deepEqual(await (await call('/api/bibles')).json(), { bibles: [], audio: false });
 	assert.equal((await call('/admin/api/bibles/nope/install', { body: {} })).status, 404);
 	assert.equal((await call('/admin/api/bibles/tst/install', { body: {} })).status, 202);
@@ -914,7 +972,7 @@ test('bible versions: checked, converted, listed and served to the app', async (
 
 test('voices: every entry is made in every voice, and the app chooses', async (t) => {
 	const { call, calls, settings, connectGmail, dir, pipeline, db } = await setup(t);
-	await call('/admin/api/setup', { body: { password: 'correct horse' } });
+	await call('/admin/api/login', { body: { password: 'correct horse' } });
 	await call('/admin/api/settings', { body: { google_client_id: 'cid', google_client_secret: 'cs', gmail_keywords: 'daily', anthropic_api_key: 'sk', tts_rate: 'slow' } });
 	settings.set('piper_model', '/opt/voices/builtin.onnx');
 	let state = await (await call('/admin/api/state')).json();
@@ -1024,7 +1082,7 @@ test('archive: old entries go to the backup export, and only then leave the serv
 		else process.env.DEVOTION_NFS_PORT = prev;
 		await srv.close();
 	});
-	await call('/admin/api/setup', { body: { password: 'correct horse' } });
+	await call('/admin/api/login', { body: { password: 'correct horse' } });
 	await call('/admin/api/settings', { body: { google_client_id: 'cid', google_client_secret: 'cs', gmail_keywords: 'daily', anthropic_api_key: 'sk' } });
 	settings.set('piper_model', '/voice.onnx');
 	// The test email is dated November 2025: a year old, so due at once. With archiving off nothing moves.
@@ -1099,4 +1157,46 @@ test('archive: a server that archived to an SMB share forgets it and archives to
 	settings.set('archive', '');
 	new Archiver({ db, settings, audioDir: path.join(dir, 'audio'), backups, log: quiet });
 	assert.equal(settings.get('archive'), 'off');
+});
+
+test('devotion init-admin-password and reset-admin-password: a generated password the admin must change', async () => {
+	const { spawnSync } = await import('node:child_process');
+	const dir = mkdtempSync(path.join(tmpdir(), 'devotion-cli-'));
+	const main = new URL('../src/main.js', import.meta.url).pathname;
+	const run = (cmd, env = {}) => spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', main, cmd], { env: { PATH: process.env.PATH, DATA_DIR: dir, ...env }, encoding: 'utf8' });
+	try {
+		const first = run('init-admin-password');
+		assert.equal(first.status, 0, first.stderr);
+		const password = first.stdout.trim();
+		assert.match(password, /^[A-Za-z2-9]{14}$/);
+		const read = () => {
+			const db = openDb(dir);
+			try {
+				const s = new Settings(db, {});
+				return { hash: s.get('admin_password_hash'), must: s.get('admin_password_must_change') };
+			} finally {
+				db.close();
+			}
+		};
+		const { hash, must } = read();
+		assert.equal(must, '1');
+		assert.match(hash, /^scrypt\$/);
+		// Run again (a second first boot, or a data directory kept from an older container): nothing changes, nothing is printed.
+		const again = run('init-admin-password');
+		assert.equal(again.status, 0);
+		assert.equal(again.stdout, '');
+		assert.equal(read().hash, hash);
+		// A forgotten password: a new generated one, again to be changed.
+		const reset = run('reset-admin-password');
+		assert.equal(reset.status, 0);
+		assert.match(reset.stdout, /The admin password is now: [A-Za-z2-9]{14}\n/);
+		assert.notEqual(read().hash, hash);
+		assert.equal(read().must, '1');
+		// Fixed by ADMIN_PASSWORD: refused, and said where to change it.
+		const fixed = run('reset-admin-password', { ADMIN_PASSWORD: 'x' });
+		assert.equal(fixed.status, 1);
+		assert.match(fixed.stderr, /ADMIN_PASSWORD/);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
 });

@@ -1,6 +1,6 @@
 # /etc/systemd/system/devotion-firstboot.service: runs once per container.
 [Unit]
-Description=Devotion first-boot setup (host keys, console message)
+Description=Devotion first-boot setup (host keys, first admin password, console message)
 ConditionPathExists=!/etc/devotion/provisioned
 After=local-fs.target
 Before=devotion.service

@@ -1,11 +1,12 @@
 #!/bin/sh
 # First boot of a container made from the template. Installed as
 # /usr/local/sbin/devotion-firstboot and run once by devotion-firstboot.service,
-# before devotion.service. It gives the container its own SSH host keys, checks
-# the data directory, puts the address of the setup page on the console, and
-# asks the updater to install the newest release.
-# There is no password to make here: the admin password is chosen in the
-# browser on the first visit.
+# before devotion.service. It gives the container its own SSH host keys and
+# first admin password, checks the data directory, puts the address of the
+# setup page on the console, and asks the updater to install the newest release.
+# Nobody chooses the admin password in the browser before signing in: the
+# first one is generated here into a root-only file, and the admin must choose
+# their own at the first sign-in.
 # Safe to run again: it stops at once if the state file exists. Works without
 # systemd, so it can be tried in a chroot.
 set -eu
@@ -31,6 +32,27 @@ if ! runuser -u "$APP" -- sh -c "touch $DATA_DIR/.write-test && rm $DATA_DIR/.wr
 	log "         On the Proxmox host: chown $((100000 + $(id -u "$APP"))):$((100000 + $(id -g "$APP"))) <the mounted directory>"
 fi
 
+# The first admin password: generated, kept in a root-only file, and replaced
+# by the admin's own at the first sign-in. A data directory kept from an older
+# container already has a password: that one stays, and nothing is written.
+PW_FILE=/root/$APP-admin-password
+if pw=$("/usr/local/bin/$APP" init-admin-password); then
+	if [ -n "$pw" ]; then
+		(umask 077 && printf '%s\n' "$pw" >"$PW_FILE")
+		log "the first admin password is in $PW_FILE"
+		login_note="the password in $PW_FILE; you then choose your own"
+		issue_note="The first admin password is in $PW_FILE
+  (from the Proxmox host: pct exec <container number> -- cat $PW_FILE)"
+	else
+		login_note="the one already set (the data directory has been used before)"
+		issue_note="Sign in with the admin password set before."
+	fi
+else
+	log "WARNING: could not make the first admin password (see above); run: $APP reset-admin-password"
+	login_note="none yet: run  $APP reset-admin-password"
+	issue_note="No admin password yet: run  $APP reset-admin-password"
+fi
+
 # Shown above the console's login prompt. \4 is replaced by this container's
 # address each time the prompt is drawn.
 cat >/etc/issue <<ISSUE
@@ -38,7 +60,7 @@ Debian GNU/Linux \\n \\l
 
   Devotion server: set it up in a web browser at
       http://\\4:$PORT/
-  (no need to log in here)
+  $issue_note
 
 ISSUE
 
@@ -46,9 +68,10 @@ cat >/etc/motd <<MOTD
 
   Devotion server
   Setup and settings:  http://<this container's address>:$PORT/   (address: hostname -I)
+  Admin password:      $login_note
   Logs:                journalctl -u $APP -f
   Data:                $DATA_DIR
-  Forgot the admin password:  $APP reset-admin-password
+  Forgot the admin password:  $APP reset-admin-password   (shows a new one to sign in with)
   Updates:             journalctl -u $APP-update   (status: $DATA_DIR/update-status/status.json)
 
 MOTD

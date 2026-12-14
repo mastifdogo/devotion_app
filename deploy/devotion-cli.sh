@@ -1,7 +1,8 @@
 #!/bin/sh
 # /usr/local/bin/devotion: runs the server with the installed settings.
 #   devotion                        start the server (what the service does)
-#   devotion reset-admin-password   forget the admin password; the web page then asks for a new one
+#   devotion init-admin-password    a generated first admin password, printed, if there is none yet
+#   devotion reset-admin-password   a new generated admin password, printed; the first sign-in then asks for your own
 set -eu
 if [ -r /etc/devotion/devotion.env ]; then
 	set -a

@@ -8,8 +8,9 @@
 #   sudo deploy/lxc-template/build-lxc-template.sh --release dist/devotion-v1.2.3-linux-amd64.tar.gz
 #
 # The template holds nothing secret and nothing unique: no passwords, SSH host
-# keys or machine-id. The admin password is chosen in the browser on the first
-# visit; devotion-firstboot makes the rest when a container first starts.
+# keys or machine-id. devotion-firstboot makes them when a container first
+# starts, with a generated first admin password the admin replaces at the first
+# sign-in.
 set -euo pipefail
 
 APP=devotion

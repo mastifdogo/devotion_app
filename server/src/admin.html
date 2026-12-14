@@ -4,110 +4,113 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Devotion server</title>
-<script>
-// Before the page paints, so a dark page never flashes white.
-try { const t = localStorage.getItem('theme'); if (t === 'dark' || t === 'light') document.documentElement.dataset.theme = t; } catch {}
-</script>
+<!-- Ledger's look, as every container's pages have it: app.css, the sidebar
+     (shell.js) and the theme choice (theme.js, before the page is drawn). -->
+<link rel="stylesheet" href="/app.css">
+<script src="/theme.js"></script>
+<script src="/shell.js" defer></script>
 <style>
-:root { color-scheme: light; --bg:#f6f4ef; --card:#fff; --ink:#22201c; --muted:#6b665d; --line:#ddd8cc; --accent:#3d5a80; --ok:#2f6f4f; --bad:#a23b3b; }
-:root[data-theme="dark"] { color-scheme: dark; --bg:#191816; --card:#232220; --ink:#ece8df; --muted:#a39d91; --line:#3a3834; --accent:#8fb3de; --ok:#7fc8a1; --bad:#e58a8a; }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { color-scheme: dark; --bg:#191816; --card:#232220; --ink:#ece8df; --muted:#a39d91; --line:#3a3834; --accent:#8fb3de; --ok:#7fc8a1; --bad:#e58a8a; } }
-* { box-sizing: border-box; }
-body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.5 system-ui, sans-serif; }
-main { max-width:52rem; margin:0 auto; padding:1rem 1rem 4rem; }
-header { display:flex; align-items:baseline; gap:.75rem; flex-wrap:wrap; margin:1rem 0; }
-h1 { font-size:1.4rem; margin:0; } h2 { font-size:1.05rem; margin:0 0 .6rem; }
-section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:1rem; margin:0 0 1rem; }
-label { display:block; font-size:.85rem; color:var(--muted); margin:.6rem 0 .15rem; }
-input, select, textarea { width:100%; padding:.5rem .6rem; border:1px solid var(--line); border-radius:6px; background:var(--bg); color:var(--ink); font:inherit; }
-textarea { min-height:4.5rem; resize:vertical; }
-button { padding:.5rem .9rem; border:1px solid var(--accent); border-radius:6px; background:var(--accent); color:var(--card); font:inherit; cursor:pointer; }
-button.plain { background:transparent; color:var(--accent); } button.small { padding:.15rem .5rem; font-size:.85rem; }
-button:disabled { opacity:.5; cursor:default; }
-.row { display:flex; gap:.5rem; flex-wrap:wrap; align-items:center; margin-top:.8rem; }
-.grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(14rem, 1fr)); gap:0 1rem; }
-.muted { color:var(--muted); } .ok { color:var(--ok); } .bad { color:var(--bad); } .small { font-size:.85rem; }
-code, .mono { font-family:ui-monospace, monospace; font-size:.9em; overflow-wrap:anywhere; }
-table { width:100%; border-collapse:collapse; } td, th { text-align:left; padding:.4rem .5rem .4rem 0; border-top:1px solid var(--line); vertical-align:top; overflow-wrap:anywhere; }
-th { font-size:.8rem; color:var(--muted); font-weight:500; border-top:0; }
-.scroll { overflow-x:auto; } pre { white-space:pre-wrap; margin:.5rem 0 0; font-size:.85rem; }
-#toast { position:fixed; left:50%; bottom:1rem; transform:translateX(-50%); background:var(--ink); color:var(--bg); padding:.6rem 1rem; border-radius:8px; max-width:90vw; display:none; }
-[hidden] { display:none !important; }
-.tabbar { display:flex; gap:.25rem; overflow-x:auto; margin:0 0 1rem; padding-bottom:.25rem; scrollbar-width:thin; position:sticky; top:0; z-index:3; background:var(--bg); }
-.tabbar button { flex:none; padding:.45rem .85rem; border-radius:999px; border:1px solid var(--line); background:var(--card); color:var(--ink); font-size:.9rem; }
-.tabbar button[aria-selected="true"] { background:var(--accent); border-color:var(--accent); color:var(--card); }
-/* Wide screens: the tabs are a column on the left, the open section beside it. */
-@media (min-width: 760px) {
-	main:has(#app:not([hidden])) { max-width:68rem; }
-	#app:not([hidden]) { display:grid; grid-template-columns:12rem minmax(0, 1fr); column-gap:1.5rem; align-items:start; }
-	#app > .tabbar { grid-column:1; grid-row:1 / span 50; flex-direction:column; overflow:visible; margin:0; padding:0; top:1rem; }
-	#app > .tabbar button { text-align:left; border-radius:10px; padding:.5rem .8rem; }
-	#app > section { grid-column:2; min-width:0; }
-}
-section.off { display:none; }
-.chips { display:flex; gap:.4rem; flex-wrap:wrap; margin:.4rem 0; }
-.chip { padding:.25rem .7rem; border-radius:999px; border:1px solid var(--line); background:transparent; color:var(--ink); font-size:.85rem; }
-.chip.on { background:var(--accent); border-color:var(--accent); color:var(--card); }
-.walls { display:grid; grid-template-columns:repeat(auto-fill, minmax(96px, 1fr)); gap:.5rem; margin-top:.6rem; }
-.wall { position:relative; aspect-ratio:9/16; border-radius:8px; overflow:hidden; background:var(--line); border:2px solid transparent; padding:0; cursor:pointer; }
-.wall img { width:100%; height:100%; object-fit:cover; display:block; }
-.wall.picked { border-color:var(--accent); }
-.wall .tag { position:absolute; left:4px; bottom:4px; right:4px; font-size:.7rem; background:rgba(0,0,0,.6); color:#fff; border-radius:4px; padding:1px 4px; text-align:center; }
-.inline { display:inline-flex; align-items:center; gap:.3rem; margin-right:.8rem; font-size:.9rem; color:var(--ink); }
-.inline input { width:auto; }
+/* Only what this page adds to app.css, in its variables. */
+[hidden] { display: none !important; }
+section.off { display: none; }
+h3 { font-size: 1rem; margin: 1.25rem 0 .5rem; }
+.card > p:first-child, .card > div:first-child > p:first-child { margin-top: 0; }
+.card .toolbar { margin: .9rem 0 0; align-items: center; }
+.card > .toolbar:first-child { margin-top: 0; column-gap: 1.5rem; }
+.card label.inline { margin-top: .75rem; }
+/* Fields fill their column; labels sit above them (or beside a checkbox). */
+#app label:not(.inline) { margin: .7rem 0 .2rem; }
+#app .segmented label { margin: 0; }
+#app input:not([type="checkbox"]):not([type="radio"]), #app select, #app textarea { width: 100%; }
+textarea { min-height: 4.5rem; resize: vertical; }
+code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .9em; overflow-wrap: anywhere; }
+pre { white-space: pre-wrap; margin: .5rem 0 0; font-size: .85rem; }
+td { overflow-wrap: anywhere; }
+.ok { color: var(--ok); }
+.bad { color: var(--danger); }
+button.small { padding: .15rem .55rem; }
+/* Wallpaper topics: a row of toggles. */
+.chips { display: flex; gap: .4rem; flex-wrap: wrap; margin: .4rem 0; }
+.chip { border-radius: 999px; padding: .25rem .75rem; font-size: .85rem; }
+.chip.on, .chip.on:hover:not(:disabled) { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+/* Wallpapers are phone-shaped. */
+.walls .wall { aspect-ratio: 9 / 16; }
+#toast { position: fixed; left: 50%; bottom: 1rem; transform: translateX(-50%); z-index: 20; background: var(--text); color: var(--bg); padding: .6rem 1rem; border-radius: var(--radius); max-width: 90vw; display: none; }
 </style>
 </head>
 <body>
-<main>
-<header><h1>Devotion server</h1><a href="/" class="small" style="color:var(--accent)">Home</a><span class="muted" id="version"></span><span style="flex:1"></span>
-	<select id="theme" aria-label="Colour theme" style="width:auto;padding:.15rem .4rem;font-size:.85rem"><option value="auto">Theme: system</option><option value="light">Theme: light</option><option value="dark">Theme: dark</option></select>
-	<button class="plain small" id="logout" hidden>Log out</button></header>
 
-<section id="setup" hidden>
-	<h2>Welcome</h2>
-	<p>This server is new. Choose the password that protects this page; everything else is set up here afterwards.</p>
-	<form id="setup-form">
-		<label for="new-password">Admin password (at least 8 characters)</label>
-		<input id="new-password" type="password" autocomplete="new-password" minlength="8" required>
-		<label for="new-password2">The same password again</label>
-		<input id="new-password2" type="password" autocomplete="new-password" minlength="8" required>
-		<div class="row"><button>Start</button><span class="bad" id="setup-error"></span></div>
-	</form>
-</section>
+<div class="single" id="login" hidden>
+	<div class="card">
+		<h1>Sign in</h1>
+		<p class="muted">The Devotion server's admin panel. <span id="version"></span></p>
+		<div class="notice warn" id="no-password" hidden>This server has no admin password yet. On the Proxmox host run <code>pct exec &lt;container number&gt; -- devotion reset-admin-password</code>, then sign in with the password it shows.</div>
+		<form id="login-form">
+			<label>Admin password <input id="password" type="password" autocomplete="current-password" required></label>
+			<div class="notice error" id="login-error" hidden></div>
+			<button class="primary" title="Sign in to the admin panel">Sign in</button>
+		</form>
+		<p class="small muted">The first password is the one the container made when it first started: on the Proxmox host, <code>pct exec &lt;container number&gt; -- cat /root/devotion-admin-password</code>. You then choose your own.</p>
+	</div>
+</div>
 
-<section id="login" hidden>
-	<h2>Log in</h2>
-	<form id="login-form">
-		<label for="password">Admin password</label>
-		<input id="password" type="password" autocomplete="current-password" required>
-		<div class="row"><button>Log in</button><span class="bad" id="login-error"></span></div>
-	</form>
-</section>
+<div class="single" id="choose" hidden>
+	<div class="card">
+		<h1>Choose your password</h1>
+		<p class="muted">You signed in with the password this server generated. Choose your own; the generated one then stops working.</p>
+		<form id="choose-form">
+			<label>Current password <input id="choose-current" type="password" autocomplete="current-password" required></label>
+			<label>New password (at least 4 characters) <input id="choose-new" type="password" autocomplete="new-password" minlength="4" required></label>
+			<label>New password again <input id="choose-new2" type="password" autocomplete="new-password" minlength="4" required></label>
+			<div class="notice error" id="choose-error" hidden></div>
+			<button class="primary" title="Save the new password and open the admin panel">Save and go on</button>
+		</form>
+	</div>
+</div>
 
-<div id="app" hidden>
-<nav class="tabbar" id="tabbar" role="tablist" aria-label="Admin sections">
-	<button role="tab" data-show="status">Status</button>
-	<button role="tab" data-show="entries">Entries</button>
-	<button role="tab" data-show="emails">Emails</button>
-	<button role="tab" data-show="gmail">Gmail</button>
-	<button role="tab" data-show="claude">Claude</button>
-	<button role="tab" data-show="audio">Audio</button>
-	<button role="tab" data-show="people">App & people</button>
-	<button role="tab" data-show="wallpapers">Wallpapers</button>
-	<button role="tab" data-show="bibles">Bibles</button>
-	<button role="tab" data-show="archive">Archive</button>
-	<button role="tab" data-show="backup">Backup</button>
-	<button role="tab" data-show="updates">Updates</button>
-	<button role="tab" data-show="password">Password</button>
+<div class="shell" id="app" hidden>
+<aside class="sidebar">
+<nav aria-label="Admin sections">
+	<div class="top">
+		<a class="brand" href="/" title="Devotion's start page"><span class="brand-full">Devotion</span><span class="brand-short">D</span></a>
+		<button class="icon-button collapse-toggle" type="button" aria-label="Collapse the sidebar" title="Collapse the sidebar to icons"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button>
+		<button class="icon-button menu-toggle" type="button" aria-label="Menu" title="Show the menu" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+	</div>
+	<div class="links">
+		<ul>
+			<li><a href="#status" data-show="status" title="Status"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg><span class="label">Status</span></a></li>
+			<li><a href="#entries" data-show="entries" title="Entries"><svg viewBox="0 0 24 24"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg><span class="label">Entries</span></a></li>
+			<li><a href="#emails" data-show="emails" title="Emails read"><svg viewBox="0 0 24 24"><path d="M3 6h18v12H3z"/><path d="M3 7l9 6 9-6"/></svg><span class="label">Emails</span></a></li>
+			<li><a href="#gmail" data-show="gmail" title="Gmail"><svg viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg><span class="label">Gmail</span></a></li>
+			<li><a href="#claude" data-show="claude" title="Reading the emails (Claude)"><svg viewBox="0 0 24 24"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5L18 18M6 18l2.5-2.5M15.5 8.5L18 6"/></svg><span class="label">Claude</span></a></li>
+			<li><a href="#audio" data-show="audio" title="Audio"><svg viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M16 9a4 4 0 0 1 0 6M19 6a8 8 0 0 1 0 12"/></svg><span class="label">Audio</span></a></li>
+			<li><a href="#people" data-show="people" title="App and people"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="4"/><path d="M2 21a7 7 0 0 1 14 0M16 4a4 4 0 0 1 0 8M18 14.5a6 6 0 0 1 4 6.5"/></svg><span class="label">App &amp; people</span></a></li>
+			<li><a href="#wallpapers" data-show="wallpapers" title="Wallpapers"><svg viewBox="0 0 24 24"><path d="M3 5h18v14H3z"/><path d="M3 16l5-5 4 4 3-3 6 6M15.5 9.5h.01"/></svg><span class="label">Wallpapers</span></a></li>
+			<li><a href="#bibles" data-show="bibles" title="Bible versions"><svg viewBox="0 0 24 24"><path d="M12 6c-2-1.3-4.7-2-8-2v14c3.3 0 6 .7 8 2 2-1.3 4.7-2 8-2V4c-3.3 0-6 .7-8 2z"/><path d="M12 6v14"/></svg><span class="label">Bibles</span></a></li>
+			<li><a href="#archive" data-show="archive" title="Archive"><svg viewBox="0 0 24 24"><path d="M3 4h18v4H3z"/><path d="M5 8v12h14V8M10 12h4"/></svg><span class="label">Archive</span></a></li>
+			<li><a href="#backup" data-show="backup" title="Backup"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg><span class="label">Backup</span></a></li>
+		</ul>
+		<ul class="bottom">
+			<li><a href="#settings" data-show="settings" title="Settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19 12a7 7 0 0 0-.1-1.2l2-1.6-2-3.4-2.4 1a7 7 0 0 0-2-1.2L14 3h-4l-.5 2.6a7 7 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.6a7 7 0 0 0 0 2.4l-2 1.6 2 3.4 2.4-1a7 7 0 0 0 2 1.2L10 21h4l.5-2.6a7 7 0 0 0 2-1.2l2.4 1 2-3.4-2-1.6c.07-.4.1-.8.1-1.2z"/></svg><span class="label">Settings</span></a></li>
+			<li><a href="#updates" data-show="updates" title="Updates"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v4h-4"/></svg><span class="label">Updates</span></a></li>
+			<li><button class="link theme-toggle" type="button" title="Theme"><svg viewBox="0 0 24 24"></svg><span class="label">Theme</span></button></li>
+			<li><button class="link" type="button" id="logout" title="Log out"><svg viewBox="0 0 24 24"><path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10"/></svg><span class="label">Log out</span></button></li>
+		</ul>
+	</div>
 </nav>
+</aside>
+<div class="window"><main>
 <section data-tab="status">
-	<h2>Status</h2>
+	<h1>Status</h1>
+	<div class="card">
 	<div id="status"></div>
-	<div class="row"><button id="run">Check mail now</button><button class="plain" id="retry-audio">Retry failed audio</button></div>
+	<div class="toolbar"><button class="primary" id="run">Check mail now</button><button id="retry-audio">Retry failed audio</button></div>
+	</div>
 </section>
 
 <section data-tab="gmail">
-	<h2>Gmail</h2>
+	<h1>Gmail</h1>
+	<div class="card">
 	<p id="gmail-status"></p>
 	<div class="grid">
 		<div><label for="google_client_id">Google OAuth client ID</label><input id="google_client_id" data-setting autocomplete="off"></div>
@@ -125,27 +128,31 @@ section.off { display:none; }
 		<div><label for="timezone">Time zone</label><select id="timezone" data-setting></select></div>
 	</div>
 	<p class="small muted" id="next-check"></p>
-	<div class="row"><button data-save>Save</button><button class="plain" id="connect">Connect Gmail</button><button class="plain" id="disconnect" hidden>Disconnect</button></div>
+	<div class="toolbar"><button class="primary" data-save>Save</button><button id="connect">Connect Gmail</button><button id="disconnect" hidden>Disconnect</button></div>
 	<div id="paste" hidden>
 		<p class="small">Approve access in the tab that opened. If the browser then shows an error page at an address starting with <code>http://localhost</code>, that is expected: copy the whole address from the address bar and paste it here.</p>
 		<input id="paste-url" placeholder="http://localhost:8787/oauth/callback?state=…&code=…" autocomplete="off">
-		<div class="row"><button id="paste-go">Finish connecting</button></div>
+		<div class="toolbar"><button class="primary" id="paste-go">Finish connecting</button></div>
+	</div>
 	</div>
 </section>
 
 <section data-tab="claude">
-	<h2>Reading the emails (Claude)</h2>
+	<h1>Reading the emails (Claude)</h1>
+	<div class="card">
 	<div class="grid">
 		<div><label for="anthropic_api_key">Anthropic API key</label><input id="anthropic_api_key" data-setting data-secret type="password" autocomplete="off"></div>
 		<div><label for="claude_model">Model</label><input id="claude_model" data-setting autocomplete="off"></div>
 	</div>
 	<label for="extract_instructions">Notes about your emails (optional)</label>
 	<textarea id="extract_instructions" data-setting placeholder="e.g. Skip the 'From the editor' section. The date is in the subject line."></textarea>
-	<div class="row"><button data-save>Save</button></div>
+	<div class="toolbar"><button class="primary" data-save>Save</button></div>
+	</div>
 </section>
 
 <section data-tab="audio">
-	<h2>Audio</h2>
+	<h1>Audio</h1>
+	<div class="card">
 	<p class="small muted">Choose what reads each kind of text. Piper runs on this server. A speech API is a service on the internet (OpenAI's, or one that works the same way). A local speech server is a text-to-speech model you run yourself on your network (Kokoro-FastAPI, openedai-speech, LocalAI and others that speak OpenAI's speech API).</p>
 	<div class="grid">
 		<div><label for="readings_engine">Daily readings are read by</label><select id="readings_engine" data-setting data-engine><option value="piper">Piper (this server)</option><option value="openai">Speech API (internet)</option><option value="local">Local speech server</option><option value="none">No audio</option></select></div>
@@ -154,10 +161,10 @@ section.off { display:none; }
 		<div><label for="bible_premium">In the app, a person may pick the speech API to read the Bible</label><select id="bible_premium" data-setting><option value="on">Yes, when it has a key</option><option value="off">No</option></select></div>
 		<div><label for="bible_premium_daily">The most new chapters the speech API reads in a day</label><input id="bible_premium_daily" data-setting inputmode="numeric" autocomplete="off"></div>
 	</div>
-	<p class="small muted">Entries are read when they arrive. A Bible chapter is read the first time someone presses Listen on it (that first time takes a moment, longer with Piper on a small server) and is kept on the server after that. The speech API never reads the Bible by itself: only for a person who picks it as their Bible voice in the app's settings, chapter by chapter as they listen. The app carries the King James Version; this server downloads it the first time someone listens to it. <span id="bible-audio-kept"></span> <button class="plain small" id="bible-audio-clear" hidden>Remove the kept Bible audio</button></p>
+	<p class="small muted">Entries are read when they arrive. A Bible chapter is read the first time someone presses Listen on it (that first time takes a moment, longer with Piper on a small server) and is kept on the server after that. The speech API never reads the Bible by itself: only for a person who picks it as their Bible voice in the app's settings, chapter by chapter as they listen. The app carries the King James Version; this server downloads it the first time someone listens to it. <span id="bible-audio-kept"></span> <button class="small" id="bible-audio-clear" hidden>Remove the kept Bible audio</button></p>
 	<div id="read-all">
 		<label for="read-all-version">Read the whole Bible with Piper</label>
-		<div class="row"><select id="read-all-version" style="max-width:22rem"></select> <button class="plain" id="read-all-start">Read it all now</button> <button class="plain" id="read-all-stop" hidden>Stop</button></div>
+		<div class="toolbar"><select id="read-all-version" style="max-width:22rem"></select> <button id="read-all-start">Read it all now</button> <button id="read-all-stop" hidden>Stop</button></div>
 		<p class="small muted">Reads every chapter of that version ahead of time, in the voice the Bible is read in, so nobody waits for a chapter. It takes many hours (days on a small server) and roughly 2 GB of disk for a whole Bible; entries and chapters people ask for take their turn in between. It carries on after a restart, skips chapters already kept, and can be stopped at any time. A version the server does not have yet is downloaded first. <span id="read-all-status"></span></p>
 	</div>
 	<label for="tts_rate">Speaking pace</label>
@@ -167,7 +174,7 @@ section.off { display:none; }
 	<div data-for="piper">
 		<h3>Piper</h3>
 		<label>Voices (about 60 MB each to download)</label>
-		<div class="scroll"><table id="voices"></table></div>
+		<div class="table-wrap"><table id="voices"></table></div>
 		<p class="small muted">What Piper reads is made in every voice here, and each person picks the voice they listen to in the app; the default voice is what they hear until they choose (and what reads the Bible). A newly downloaded voice is made for existing entries in the background.</p>
 	</div>
 	<div data-for="openai">
@@ -191,58 +198,70 @@ section.off { display:none; }
 		<p class="small muted">The address of the server's OpenAI-style API, ending in <code>/v1</code>; this server must be able to reach it. Nothing leaves your network. Until an address is saved, Piper reads instead.</p>
 	</div>
 	<p class="small muted">A change applies to audio made from now on, and entries that have none in the new voice get it in the background; use "Redo audio" on an entry to remake it.</p>
-	<div class="row"><button data-save>Save</button></div>
+	<div class="toolbar"><button class="primary" data-save>Save</button></div>
+	</div>
 </section>
 
 <section data-tab="people">
-	<h2>Android app</h2>
+	<h1>App &amp; people</h1>
+	<div class="card">
 	<p class="small muted">Type this address into the app. It asks each new person for their name; notes and highlights are kept per person. Anyone on your network who knows the address can read the entries, so don't expose this port to the internet.</p>
 	<table><tr><th>Server address</th><td class="mono" id="app-url"></td></tr></table>
-	<h2 style="margin-top:1rem">People</h2>
-	<div class="scroll"><table id="profiles"></table></div>
+	</div>
+	<h2>People</h2>
+	<div class="card">
+	<div class="table-wrap"><table id="profiles"></table></div>
+	</div>
 </section>
 
 <section data-tab="wallpapers">
-	<h2>Wallpapers</h2>
+	<h1>Wallpapers</h1>
+	<div class="card">
 	<p class="small muted">Find wallpapers on wallhaven.cc and add them to this server; the app shows what is here, by topic, and only while it can reach this server. Only safe-for-work images are searched.</p>
 	<div class="chips" id="wall-topics"></div>
-	<div class="row" style="margin-top:.2rem">
+	<div class="toolbar" style="margin-top:.2rem">
 		<input id="wall-custom" placeholder="Or your own topic, e.g. lavender fields" style="max-width:20rem">
 	</div>
-	<div class="row">
+	<div class="toolbar">
 		<label class="inline"><input type="checkbox" id="wall-general" checked> General</label>
 		<label class="inline"><input type="checkbox" id="wall-anime"> Anime</label>
 		<label class="inline"><input type="checkbox" id="wall-people"> People</label>
 		<label class="inline"><input type="checkbox" id="wall-portrait" checked> Phone-shaped only</label>
 		<select id="wall-order" style="width:auto"><option value="top">Top this month</option><option value="latest">Latest</option><option value="random">Random</option></select>
 	</div>
-	<div class="row"><button id="wall-search">Search Wallhaven</button><button class="plain" id="wall-top">Add the top 12</button><button class="plain" id="wall-add" hidden>Add selected</button></div>
+	<div class="toolbar"><button class="primary" id="wall-search">Search Wallhaven</button><button id="wall-top">Add the top 12</button><button id="wall-add" hidden>Add selected</button></div>
 	<div class="walls" id="wall-results"></div>
-	<div class="row"><button class="plain" id="wall-more" hidden>Load more</button></div>
-	<h2 style="margin-top:1rem">On this server</h2>
+	<div class="toolbar"><button id="wall-more" hidden>Load more</button></div>
+	</div>
+	<h2>On this server</h2>
+	<div class="card">
 	<p class="small muted" id="wall-count"></p>
 	<div class="walls" id="wall-server"></div>
+	</div>
 </section>
 
 <section data-tab="bibles">
-	<h2>Bible versions</h2>
-	<p class="small muted">Versions stored here can be downloaded in the app. These are public-domain translations.</p>
-	<div class="scroll"><table id="bibles"></table></div>
+	<h1>Bible versions</h1>
+	<p class="muted">Versions stored here can be downloaded in the app. These are public-domain translations.</p>
+	<div class="table-wrap"><table id="bibles"></table></div>
 </section>
 
 <section data-tab="archive">
-	<h2>Archive</h2>
+	<h1>Archive</h1>
+	<div class="card">
 	<p class="small muted">Entries older than this are moved to the backup export set on the Backup tab, into an <code>archive</code> folder next to the backups (a text file and the MP3 for each), and only their title, date and summary stay on the server. Phones keep what they have already downloaded. Nothing is moved until archiving is on and a backup export is set.</p>
 	<p id="archive-status" class="small"></p>
 	<div class="grid">
 		<div><label for="archive">Move old entries to the backup export</label><select id="archive" data-setting><option value="off">No, keep every entry on the server</option><option value="on">Yes</option></select></div>
 		<div><label for="archive_days">Keep on the server for (days)</label><input id="archive_days" data-setting inputmode="numeric"></div>
 	</div>
-	<div class="row"><button data-save>Save</button><button class="plain" id="archive-run">Archive now</button></div>
+	<div class="toolbar"><button class="primary" data-save>Save</button><button id="archive-run">Archive now</button></div>
+	</div>
 </section>
 
 <section data-tab="backup">
-	<h2>Backup</h2>
+	<h1>Backup</h1>
+	<div class="card">
 	<p class="small muted">Saves a copy of this server's database to an NFS export (old entries from the Archive tab go to an <code>archive</code> folder beside them): every entry, person, highlight and comment, and these settings (including the Gmail connection and API keys, so keep the share private). Audio, voices, Bibles and wallpapers are not in it; they are made or downloaded again after a restore.</p>
 	<p id="backup-status" class="small"></p>
 	<div class="grid">
@@ -271,50 +290,79 @@ section.off { display:none; }
 		<div><label for="backup_keep">Backups to keep</label><input id="backup_keep" data-setting inputmode="numeric"></div>
 	</div>
 	<p class="small muted">Times are in the time zone chosen on the Gmail tab. Several times can be given, like <code>03:00, 15:00</code>.</p>
-	<div class="row"><button data-save>Save</button><button class="plain" id="backup-test">Test the share</button><button class="plain" id="backup-run">Back up now</button></div>
+	<div class="toolbar"><button class="primary" data-save>Save</button><button id="backup-test">Test the share</button><button id="backup-run">Back up now</button></div>
 	<h3>Backups on the share</h3>
-	<div class="row"><button class="plain" id="backup-list">Show backups</button></div>
-	<div class="scroll"><table id="backups"></table></div>
+	<div class="toolbar"><button id="backup-list">Show backups</button></div>
+	<div class="table-wrap"><table id="backups"></table></div>
 	<p class="small muted">Restoring replaces everything on this server with the backup and restarts it; the current database is kept on the server as <code>devotion.db.before-restore</code>.</p>
+	</div>
 </section>
 
 <section data-tab="entries">
-	<h2>Entries</h2>
-	<div class="scroll"><table id="entries"></table></div>
+	<h1>Entries</h1>
+	<div class="table-wrap"><table id="entries"></table></div>
 </section>
 
 <section data-tab="emails">
-	<h2>Emails read</h2>
-	<div class="scroll"><table id="messages"></table></div>
+	<h1>Emails read</h1>
+	<div class="table-wrap"><table id="messages"></table></div>
 </section>
 
 <section data-tab="updates">
-	<h2>Updates</h2>
-	<p class="small muted">GitHub is only asked when you press the button.</p>
-	<div class="row"><button id="check-update">Check for updates</button><button id="install-update" hidden>Install</button></div>
-	<div id="update-result"></div>
-	<label for="github_token">GitHub token (only needed if the repository is private)</label>
-	<input id="github_token" data-setting data-secret type="password" autocomplete="off">
-	<div class="row"><button data-save>Save</button></div>
+	<h1>Updates</h1>
+	<div class="notice" id="update-notice" role="status" hidden></div>
+	<div class="card">
+		<div class="toolbar">
+			<div><div class="small muted">Installed</div><div class="mono" id="update-installed"></div></div>
+			<div><div class="small muted">Last checked</div><div id="update-checked">Not yet</div></div>
+			<span class="spacer"></span>
+			<button class="primary" id="update-now" title="Look for a newer release now and install it">Check now</button>
+		</div>
+		<label class="inline"><input type="checkbox" id="update-auto"> Install new releases automatically, once a night</label>
+		<p class="small muted">A new release is installed by the container's own updater, which keeps a copy of the database and of the version before, and puts both back if the new one doesn't start (<code>journalctl -u devotion-update</code>).</p>
+		<p class="notice warn" id="update-manual" hidden>This server was not installed from a release, so it cannot update itself: update the checkout instead.</p>
+	</div>
+	<h2>What's new</h2>
+	<div class="card">
+		<p class="small muted">The newest release's notes on GitHub, which is asked only when you press the button.</p>
+		<div class="toolbar"><button id="check-update" title="Ask GitHub for the newest release and its notes">See the newest release</button></div>
+		<div id="update-result"></div>
+		<label for="github_token">GitHub token (only needed if the repository is private)</label>
+		<input id="github_token" data-setting data-secret type="password" autocomplete="off">
+		<div class="toolbar"><button data-save title="Save the GitHub token">Save</button></div>
+	</div>
 </section>
 
-<section id="password-section" data-tab="password">
-	<h2>Admin password</h2>
-	<form id="password-form">
-		<div class="grid">
-			<div><label for="pw-current">Current password</label><input id="pw-current" type="password" autocomplete="current-password" required></div>
-			<div><label for="pw-new">New password</label><input id="pw-new" type="password" autocomplete="new-password" minlength="8" required></div>
+<section data-tab="settings">
+	<h1>Settings</h1>
+	<div class="card">
+		<div class="small muted" id="theme-label">Theme</div>
+		<div class="segmented" role="radiogroup" aria-labelledby="theme-label">
+			<label><input type="radio" name="theme" value="system"> System</label>
+			<label><input type="radio" name="theme" value="light"> Light</label>
+			<label><input type="radio" name="theme" value="dark"> Dark</label>
 		</div>
-		<div class="row"><button>Change password</button></div>
-	</form>
+		<p class="small muted">Kept in this browser; the reader follows it too.</p>
+	</div>
+	<h2>Admin password</h2>
+	<div class="card" id="password-card">
+		<form id="password-form">
+			<div class="grid">
+				<div><label for="pw-current">Current password</label><input id="pw-current" type="password" autocomplete="current-password" required></div>
+				<div><label for="pw-new">New password (at least 4 characters)</label><input id="pw-new" type="password" autocomplete="new-password" minlength="4" required></div>
+			</div>
+			<div class="toolbar"><button class="primary">Change password</button></div>
+		</form>
+	</div>
+	<p class="muted" id="password-fixed" hidden>The admin password is fixed by <code>ADMIN_PASSWORD</code> in <code>/etc/devotion/devotion.env</code>; change it there.</p>
 </section>
+</main></div>
 </div>
-</main>
 <div id="toast" role="status"></div>
 <script>
 const $ = (id) => document.getElementById(id);
 const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
-let state = null, poll = null, pendingTag = null;
+let state = null, poll = null;
 
 function toast(msg) { const t = $('toast'); t.textContent = msg; t.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => t.style.display = 'none', 5000); }
 
@@ -322,13 +370,16 @@ async function api(path, body) {
 	const res = await fetch(path, body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
 	const json = await res.json().catch(() => ({}));
 	if (res.status === 401 && path !== '/admin/api/login') { showLogin(); throw new Error('Log in first.'); }
+	// Signed in with the generated password: choosing one's own comes first.
+	if (res.status === 403 && /Choose your own password/.test(json.error || '')) { showChoose(); throw new Error(json.error); }
 	if (!res.ok) throw new Error(json.error || 'Request failed (' + res.status + ')');
 	return json;
 }
 const act = (fn) => async (ev) => { ev?.preventDefault?.(); try { await fn(ev); } catch (err) { toast(err.message); } };
 
-function showLogin() { $('login').hidden = false; $('setup').hidden = true; $('app').hidden = true; $('logout').hidden = true; clearInterval(poll); }
-function showSetup() { $('setup').hidden = false; $('login').hidden = true; $('app').hidden = true; $('logout').hidden = true; }
+function showOnly(id) { for (const x of ['login', 'choose', 'app']) $(x).hidden = x !== id; }
+function showLogin(noPassword = false) { showOnly('login'); $('no-password').hidden = !noPassword; clearInterval(poll); }
+function showChoose() { showOnly('choose'); clearInterval(poll); $('choose-current').focus(); }
 let pauseRefresh = false;
 function startPolling() { clearInterval(poll); poll = setInterval(() => { if (!pauseRefresh) load(false).catch(() => {}); }, 8000); }
 const when = (iso) => iso ? new Date(iso).toLocaleString() : 'never';
@@ -367,12 +418,12 @@ function editLabel(tr, e) {
 	const date = el('input'); date.type = 'date'; date.value = e.entry_date || '';
 	const title = el('input'); title.value = e.title;
 	const grid = el('div', null, 'grid'); grid.append(field('Tab', kind), field('Lesson number', number), field('Date', date), field('Title', title));
-	const save = el('button', 'Save'); const cancel = el('button', 'Cancel', 'plain');
-	const auto = el('button', 'Sort automatically', 'plain'); auto.hidden = !e.label_manual;
+	const save = el('button', 'Save', 'primary'); const cancel = el('button', 'Cancel');
+	const auto = el('button', 'Sort automatically'); auto.hidden = !e.label_manual;
 	save.onclick = act(async () => { state = await api(`/admin/api/entries/${e.id}/label`, { kind: kind.value, lesson_number: number.value.trim() || null, entry_date: date.value || null, title: title.value }); render(); toast('Saved. The app shows it on its next refresh.'); });
 	auto.onclick = act(async () => { state = await api(`/admin/api/entries/${e.id}/label`, { auto: true }); render(); });
 	cancel.onclick = () => render();
-	const row = el('div', null, 'row'); row.append(save, cancel, auto);
+	const row = el('div', null, 'toolbar'); row.append(save, cancel, auto);
 	form.append(grid, row);
 	tr.replaceChildren(form);
 	pauseRefresh = true;
@@ -405,7 +456,7 @@ function render() {
 	if (state.background_error) toast(state.background_error);
 
 	const row = (cells) => { const tr = el('tr'); for (const c of cells) { const td = el('td'); td.append(c); tr.append(td); } return tr; };
-	const button = (label, fn) => { const b = el('button', label, 'plain small'); b.onclick = act(fn); return b; };
+	const button = (label, fn) => { const b = el('button', label, 'small'); b.onclick = act(fn); return b; };
 	const post = (path) => async () => { state = await api(path, {}); render(); };
 
 	const vt = $('voices'); vt.replaceChildren();
@@ -484,9 +535,9 @@ function render() {
 			const audio = el('td', audioText + (e.audio_count && e.audio_error ? ' (some failed)' : ''), e.audio_error ? 'bad' : '');
 			if (e.audio_error) audio.title = e.audio_error; tr.append(audio);
 			const actions = el('td');
-			const redo = el('button', 'Redo audio', 'plain small'); redo.onclick = act(async () => { await api(`/admin/api/entries/${e.id}/audio`, {}); toast('Making audio…'); });
-			const del = el('button', 'Delete', 'plain small'); del.onclick = act(async () => { if (confirm('Delete "' + e.title + '"? It is also removed from the app.')) { state = await api(`/admin/api/entries/${e.id}/delete`, {}); render(); } });
-			const fix = el('button', 'Edit', 'plain small'); fix.onclick = () => editLabel(tr, e);
+			const redo = el('button', 'Redo audio', 'small'); redo.onclick = act(async () => { await api(`/admin/api/entries/${e.id}/audio`, {}); toast('Making audio…'); });
+			const del = el('button', 'Delete', 'small'); del.onclick = act(async () => { if (confirm('Delete "' + e.title + '"? It is also removed from the app.')) { state = await api(`/admin/api/entries/${e.id}/delete`, {}); render(); } });
+			const fix = el('button', 'Edit', 'small'); fix.onclick = () => editLabel(tr, e);
 			actions.append(fix, ' ', redo, ' ', del); tr.append(actions); et.append(tr);
 		}
 	}
@@ -499,7 +550,7 @@ function render() {
 			tr.append(el('td', when(m.processed_at), 'small'));
 			const subj = el('td', m.subject || '(no subject)'); subj.append(el('div', m.sender || '', 'muted small')); tr.append(subj);
 			const result = el('td', m.status === 'done' ? 'entry made' : m.status, m.status === 'error' ? 'bad' : ''); if (m.error) result.append(el('div', m.error, 'small muted')); tr.append(result);
-			const actions = el('td'); const again = el('button', 'Read again', 'plain small');
+			const actions = el('td'); const again = el('button', 'Read again', 'small');
 			again.onclick = act(async () => { await api(`/admin/api/messages/${m.gmail_id}/retry`, {}); toast('Reading it again…'); });
 			actions.append(again); tr.append(actions); mt.append(tr);
 		}
@@ -508,26 +559,32 @@ function render() {
 
 async function load(refill) {
 	state = await api('/admin/api/state');
-	$('login').hidden = true; $('setup').hidden = true; $('app').hidden = false; $('logout').hidden = false;
-	$('password-section').hidden = state.password_fixed;
-	if (!document.querySelector('#tabbar [aria-selected="true"]')) showTab(firstTab());
-	else document.querySelector('#tabbar [data-show="password"]').hidden = state.password_fixed;
+	showOnly('app');
+	$('password-card').hidden = state.password_fixed;
+	$('password-fixed').hidden = !state.password_fixed;
+	if (!document.querySelector('#app nav [data-show][aria-current="page"]')) showTab(firstTab());
 	if (refill) fillForm();
 	render();
 }
 
 $('login-form').onsubmit = act(async () => {
 	$('login-error').textContent = '';
-	try { await api('/admin/api/login', { password: $('password').value }); } catch (err) { $('login-error').textContent = err.message; return; }
-	$('password').value = ''; await load(true); startPolling();
+	try { await api('/admin/api/login', { password: $('password').value }); } catch (err) { $('login-error').textContent = err.message; $('login-error').hidden = false; return; }
+	$('password').value = ''; $('login-error').hidden = true;
+	const session = await (await fetch('/admin/api/session')).json();
+	if (session.must_change) return showChoose();
+	await load(true); startPolling();
 	loadWallpapers().catch(() => {});
 });
-$('setup-form').onsubmit = act(async () => {
-	$('setup-error').textContent = '';
-	if ($('new-password').value !== $('new-password2').value) { $('setup-error').textContent = 'The two passwords differ.'; return; }
-	try { await api('/admin/api/setup', { password: $('new-password').value }); } catch (err) { $('setup-error').textContent = err.message; return; }
-	$('new-password').value = $('new-password2').value = ''; await load(true); startPolling();
+$('choose-form').onsubmit = act(async () => {
+	const out = $('choose-error'); out.hidden = true;
+	const fail = (msg) => { out.textContent = msg; out.hidden = false; };
+	if ($('choose-new').value !== $('choose-new2').value) return fail('The two new passwords differ.');
+	try { await api('/admin/api/password', { current: $('choose-current').value, password: $('choose-new').value }); } catch (err) { return fail(err.message); }
+	$('choose-current').value = $('choose-new').value = $('choose-new2').value = '';
+	await load(true); startPolling();
 	loadWallpapers().catch(() => {});
+	toast('Password saved.');
 });
 $('password-form').onsubmit = act(async () => {
 	await api('/admin/api/password', { current: $('pw-current').value, password: $('pw-new').value });
@@ -538,12 +595,6 @@ for (const e of document.querySelectorAll('[data-engine], #bible_premium')) e.on
 $('read-all-start').onclick = act(async () => { state = await api('/admin/api/bible-audio/read-all', { version: $('read-all-version').value }); render(); toast('Started. This page shows how far it is.'); });
 $('read-all-stop').onclick = act(async () => { state = await api('/admin/api/bible-audio/read-all/stop', {}); render(); });
 $('bible-audio-clear').onclick = act(async () => { state = await api('/admin/api/bible-audio/clear', {}); render(); toast('Removed. Chapters are read again when someone listens.'); });
-$('theme').value = document.documentElement.dataset.theme || 'auto';
-$('theme').onchange = () => {
-	const t = $('theme').value;
-	if (t === 'auto') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t;
-	try { t === 'auto' ? localStorage.removeItem('theme') : localStorage.setItem('theme', t); } catch {}
-};
 for (const b of document.querySelectorAll('[data-save]')) b.onclick = act(save);
 async function save() {
 	const form = {}; for (const input of document.querySelectorAll('[data-setting]')) form[input.id] = input.value;
@@ -567,7 +618,7 @@ async function showBackups() {
 	for (const b of backups) {
 		const tr = el('tr');
 		tr.append(el('td', when(b.created_at)), el('td', (b.bytes / 1048576).toFixed(2) + ' MB'));
-		const td = el('td'); const go = el('button', 'Restore', 'plain small');
+		const td = el('td'); const go = el('button', 'Restore', 'small');
 		go.onclick = act(async () => {
 			const typed = prompt(`Restore the backup from ${when(b.created_at)}?\n\nEverything on this server (entries, people, highlights, settings) is replaced by the backup, and the server restarts.\n\nType RESTORE to go ahead.`);
 			if (typed === null) return;
@@ -586,20 +637,41 @@ $('connect').onclick = act(async () => {
 });
 $('paste-go').onclick = act(async () => { const r = await api('/admin/api/oauth/complete', { url: $('paste-url').value }); $('paste').hidden = true; $('paste-url').value = ''; toast('Connected as ' + r.email); await load(false); });
 $('disconnect').onclick = act(async () => { if (confirm('Disconnect Gmail? No more emails are read until you connect again.')) { state = await api('/admin/api/oauth/disconnect', {}); render(); } });
-$('check-update').onclick = act(async () => {
-	const out = $('update-result'); out.replaceChildren(el('p', 'Asking GitHub…', 'muted')); $('install-update').hidden = true;
-	let r; try { r = await api('/admin/api/update/check'); } catch (err) { out.replaceChildren(el('p', err.message, 'bad')); return; }
-	out.replaceChildren(el('p', r.newer ? `Version ${r.latest} is available (this server runs ${r.current}).` : `This server is up to date (${r.current}).`, r.newer ? 'ok' : 'muted'));
-	if (r.newer) {
-		if (r.notes) out.append(el('pre', r.notes));
-		if (r.can_install) { pendingTag = r.tag; $('install-update').textContent = 'Install ' + r.latest; $('install-update').hidden = false; }
-		else out.append(el('p', 'This server was not installed from a release, so update it by hand.', 'muted small'));
-	}
+// --- Updates: the root updater's report, Check now and the automatic switch -----------
+let updatePoll = null;
+async function loadUpdates() {
+	const u = await api('/admin/api/update/status');
+	$('update-installed').textContent = 'v' + u.version;
+	$('update-auto').checked = u.auto;
+	$('update-auto').disabled = $('update-now').disabled = !u.can_install;
+	$('update-manual').hidden = u.can_install;
+	const r = u.last_run, n = $('update-notice');
+	n.hidden = !r || !r.message;
+	if (r && r.message) { n.textContent = r.message; n.className = 'notice' + (r.state === 'ok' ? ' ok' : r.state === 'error' ? ' error' : ''); }
+	$('update-checked').textContent = r && r.started_at ? when(r.finished_at || r.started_at) : 'Not yet';
+	// While the updater works, look again every few seconds (the server restarts if it installs).
+	clearTimeout(updatePoll);
+	if (r && r.state === 'running') updatePoll = setTimeout(() => loadUpdates().catch(() => {}), 3000);
+	return u;
+}
+$('update-now').onclick = act(async () => {
+	await api('/admin/api/update/install', {});
+	const n = $('update-notice'); n.textContent = 'Asked the updater to look for a newer release…'; n.className = 'notice'; n.hidden = false;
+	// It answers within a few seconds; keep looking until it has.
+	let tries = 0;
+	const again = () => loadUpdates().then((u) => { if (!u.last_run || u.last_run.state !== 'running') { if (++tries < 10) updatePoll = setTimeout(again, 3000); } }).catch(() => { if (++tries < 40) updatePoll = setTimeout(again, 3000); });
+	updatePoll = setTimeout(again, 2000);
 });
-$('install-update').onclick = act(async () => {
-	if (!confirm('Install ' + pendingTag + '? The server restarts when it is done.')) return;
-	await api('/admin/api/update/install', { tag: pendingTag }); $('install-update').hidden = true;
-	$('update-result').append(el('p', 'Installing. This page reconnects when the server is back; if the version above has not changed after a few minutes, see: journalctl -u devotion-update', 'muted'));
+$('update-auto').onchange = act(async () => {
+	const u = await api('/admin/api/update/auto', { on: $('update-auto').checked });
+	$('update-auto').checked = u.auto;
+	toast(u.auto ? 'New releases are installed automatically, once a night.' : 'Automatic updates are off.');
+});
+$('check-update').onclick = act(async () => {
+	const out = $('update-result'); out.replaceChildren(el('p', 'Asking GitHub…', 'muted'));
+	let r; try { r = await api('/admin/api/update/check'); } catch (err) { out.replaceChildren(el('p', err.message, 'bad')); return; }
+	out.replaceChildren(el('p', r.newer ? `Version ${r.latest} is available (this server runs ${r.current}). Check now installs it.` : `This server is up to date (${r.current}).`, r.newer ? 'ok' : 'muted'));
+	if (r.newer && r.notes) out.append(el('pre', r.notes));
 });
 
 // --- Wallpapers ------------------------------------------------------------
@@ -623,7 +695,7 @@ function renderWallTopics() {
 	}
 }
 function wallTile(src, label, picked) {
-	const b = el('button', null, 'wall' + (picked ? ' picked' : ''));
+	const b = el('button', null, 'wall'); b.setAttribute('aria-pressed', String(Boolean(picked)));
 	const img = el('img'); img.loading = 'lazy'; img.alt = label || ''; img.src = src; b.append(img);
 	if (label) b.append(el('span', label, 'tag'));
 	return b;
@@ -680,27 +752,30 @@ $('wall-top').onclick = act(async () => {
 
 // --- Tabs: one section of the admin panel at a time ------------------------------
 function showTab(key) {
+	if (key === 'password') key = 'settings'; // its old name
 	const sections = [...document.querySelectorAll('#app section[data-tab]')];
 	if (!sections.some((x) => x.dataset.tab === key && !x.hidden)) key = 'status';
 	for (const x of sections) x.classList.toggle('off', x.dataset.tab !== key);
-	for (const b of document.querySelectorAll('#tabbar [data-show]')) {
-		b.setAttribute('aria-selected', String(b.dataset.show === key));
-		// A section the server hides (the password, when it is fixed) has no tab either.
-		b.hidden = document.querySelector(`#app section[data-tab="${b.dataset.show}"]`).hidden;
+	for (const a of document.querySelectorAll('#app nav [data-show]')) {
+		if (a.dataset.show === key) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
 	}
-	document.querySelector(`#tabbar [data-show="${key}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+	// On a phone the menu closes once a section is chosen.
+	document.querySelector('.shell')?.classList.remove('menu-open');
+	document.querySelector('.menu-toggle')?.setAttribute('aria-expanded', 'false');
+	document.querySelector('.window')?.scrollTo(0, 0);
 	if (location.hash !== '#' + key) history.replaceState(null, '', '#' + key);
 	try { localStorage.setItem('admin.tab', key); } catch {}
+	if (key === 'updates') loadUpdates().catch((err) => toast(err.message));
 }
-for (const b of document.querySelectorAll('#tabbar [data-show]')) b.onclick = () => showTab(b.dataset.show);
+for (const a of document.querySelectorAll('#app nav [data-show]')) a.onclick = (ev) => { ev.preventDefault(); showTab(a.dataset.show); };
 window.addEventListener('hashchange', () => showTab(location.hash.slice(1)));
 const firstTab = () => location.hash.slice(1) || (() => { try { return localStorage.getItem('admin.tab'); } catch { return null; } })() || 'status';
 
 (async () => {
 	const session = await (await fetch('/admin/api/session')).json();
 	$('version').textContent = 'version ' + session.version;
-	if (session.needs_setup) return showSetup();
-	if (!session.logged_in) return showLogin();
+	if (!session.logged_in) return showLogin(session.no_password);
+	if (session.must_change) return showChoose();
 	await load(true); startPolling();
 	await loadWallpapers();
 })().catch((err) => toast(err.message));

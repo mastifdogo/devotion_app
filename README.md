@@ -36,9 +36,22 @@ Gmail ──(OAuth, read-only)──▶ server ──▶ Claude: email → entri
    **admin panel**. The address is shown
    on the container's console, above the login prompt; there is no need to
    log in on the console.
-4. The page asks you to choose an admin password, and then everything is set
-   up there, one tab per subject (Status, Entries, Emails, Gmail, Claude,
-   Audio, App & people, Wallpapers, Bibles, Archive, Backup, Updates, Password):
+4. Sign in to the admin panel with the password the container made when it
+   first started. It is in a file only root can read; on the Proxmox host:
+
+   ```sh
+   pct exec <ctid> -- cat /root/devotion-admin-password
+   ```
+
+   (The console shows the same line above its login prompt.) The first
+   sign-in then asks you to choose your own password, at least 4 characters,
+   and the generated one stops working. Nobody can choose the admin password
+   from the browser before that, so a new container on the network can't be
+   taken over by whoever opens the page first.
+5. Everything else is set up in the admin panel, one page per subject in the
+   sidebar (Status, Entries, Emails, Gmail, Claude, Audio, App & people,
+   Wallpapers, Bibles, Archive, Backup; Settings, Updates, Theme and Log out
+   at its foot):
 
    - **Gmail**: the OAuth client and the keywords (see below).
    - **Reading the emails**: your Anthropic API key.
@@ -57,7 +70,9 @@ Gmail ──(OAuth, read-only)──▶ server ──▶ Claude: email → entri
    - **Archive**: moves older entries to the backup export.
    - **Backup**: copies of the database, at set times, to an NFS export (see
      [Backup](#backup-to-a-nas)).
-   - **Updates**, **Admin password**, and a light/dark theme switch at the top.
+   - **Settings**: the theme (system, light or dark) and the admin password.
+   - **Updates**: what the updater last did, *Check now*, and automatic
+     updates (see [Updates](#updates)).
 
 To keep the data on the host instead of inside the container, bind-mount a
 directory before the first start and give it to the service user (UID 990 in
@@ -78,7 +93,8 @@ Forgot the admin password? On the Proxmox host:
 pct exec <ctid> -- devotion reset-admin-password
 ```
 
-The next visit to the page asks for a new one.
+It prints a new generated password to sign in with; the page then asks you
+to choose your own again.
 
 ### Connecting Gmail
 
@@ -333,7 +349,7 @@ shows it, with *Start over*.
 
 ## Updates
 
-- **Server**: admin page → *Updates* → *Check for updates* → *Install*. The
+- **Server**: admin page → *Updates* → *Check now*. The
   server itself runs unprivileged and installs nothing: it writes an empty
   request file (`/var/lib/devotion/update-config/run-now`), and a root-owned
   updater in the container (`devotion-update`, started by
@@ -352,15 +368,15 @@ shows it, with *Start over*.
 - **Automatic updates**: off. `devotion-update.timer` starts the updater every
   night (and five minutes after boot), and it installs a new release only if
   `/var/lib/devotion/update-config/auto` holds the word `on`, at most once in
-  20 hours. The admin page has no switch for it yet; as root in the container:
-  `echo on > /var/lib/devotion/update-config/auto && chown devotion: /var/lib/devotion/update-config/auto`.
+  20 hours. Switch it on with *Install new releases automatically* on the
+  admin page's *Updates*.
 - **New container**: first boot asks the updater for the newest release, so a
   container made from an older template catches up on its own.
 - **App**: Settings → *Check for updates* → *Download and install*. The
   download is opened only if it is this app (Android then checks that it is
   signed with the same key).
 
-The admin page's *Check for updates* asks GitHub's API, with the GitHub token
+The admin page's *See the newest release* (release notes) asks GitHub's API, with the GitHub token
 saved there if there is one. The updater uses public download links only, so
 installing from the admin page needs a public repository. (The Android app's own update
 check can still use a token saved in its settings.)
@@ -442,4 +458,8 @@ No authentication; meant for a home network.
 Everything is set on the admin page and stored in the database. The
 environment (`/etc/devotion/devotion.env` in the container) only holds
 `PORT`, `DATA_DIR`, `GITHUB_REPO`, the Piper paths, and optionally
-`ADMIN_PASSWORD` to fix the password instead of choosing it in the browser.
+`ADMIN_PASSWORD` to fix the password instead (then it can only be changed
+there). Without it the first password is generated on the server
+(`devotion init-admin-password`, which first boot and `deploy/install.sh`
+run, writing it to `/root/devotion-admin-password`) and replaced by the
+admin's own at the first sign-in.

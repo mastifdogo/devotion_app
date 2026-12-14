@@ -1,6 +1,6 @@
 // Manual update check against the GitHub repository's releases. Nothing here
 // runs on a schedule: GitHub is asked only when an admin presses the button.
-import { writeFile, mkdir } from 'node:fs/promises';
+import { writeFile, mkdir, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 
 export class UpdateError extends Error {
@@ -91,10 +91,47 @@ export class Updater {
 	 * installed. The tag the page shows is checked only to refuse nonsense; the
 	 * updater installs whatever is newest (normally that same release).
 	 */
-	async requestInstall(tag) {
+	async requestInstall(tag = '') {
 		if (!this.canInstall()) throw new UpdateError('This server was not installed from a release, so it cannot update itself. Update the checkout instead.', 400);
-		if (!TAG_RE.test(tag)) throw new UpdateError('Not a release tag.', 400);
+		if (tag && !TAG_RE.test(tag)) throw new UpdateError('Not a release tag.', 400);
 		await mkdir(this.config.updateConfigDir, { recursive: true });
 		await writeFile(path.join(this.config.updateConfigDir, 'run-now'), '', { mode: 0o640 });
+	}
+
+	/** Whether automatic updates are on: the root updater counts only the word "on" in the auto file. */
+	async autoOn() {
+		if (!this.canInstall()) return false;
+		const text = await readFile(path.join(this.config.updateConfigDir, 'auto'), 'utf8').catch(() => '');
+		return text.trim() === 'on';
+	}
+
+	/** Switches automatic updates on or off (the updater then installs a new release at most once a night). */
+	async setAuto(on) {
+		if (!this.canInstall()) throw new UpdateError('This server was not installed from a release, so it cannot update itself.', 400);
+		await mkdir(this.config.updateConfigDir, { recursive: true });
+		const file = path.join(this.config.updateConfigDir, 'auto');
+		if (on) await writeFile(file, 'on\n', { mode: 0o640 });
+		else await rm(file, { force: true });
+	}
+
+	/**
+	 * What the root updater last reported (status.json, which it writes and the
+	 * server can only read), or null before its first run. Only known fields,
+	 * as strings, are passed on to the page.
+	 */
+	async lastRun() {
+		const dir = this.config.updateStatusDir;
+		if (!dir) return null;
+		let parsed;
+		try {
+			parsed = JSON.parse(await readFile(path.join(dir, 'status.json'), 'utf8'));
+		} catch {
+			return null;
+		}
+		if (!parsed || typeof parsed !== 'object') return null;
+		const out = {};
+		for (const key of ['state', 'message', 'current', 'latest', 'installed', 'started_at', 'finished_at']) out[key] = typeof parsed[key] === 'string' ? parsed[key].slice(0, 2000) : '';
+		if (!['running', 'ok', 'error'].includes(out.state)) out.state = '';
+		return out;
 	}
 }

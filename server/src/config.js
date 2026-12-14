@@ -24,13 +24,17 @@ export function loadConfig(env = process.env) {
 		host: env.HOST || '0.0.0.0',
 		dataDir: path.resolve(env.DATA_DIR || path.join(here, '../data')),
 		// Optional: fixes the admin password from the environment. Without it the
-		// password is chosen in the browser on the first visit.
+		// first password is generated on the server (devotion init-admin-password,
+		// which a container's first boot runs) and the admin chooses their own at
+		// the first sign-in.
 		adminPassword: env.ADMIN_PASSWORD || '',
 		githubRepo: env.GITHUB_REPO || 'mastifdogo/devotion_app',
 		// Set by the packaged install: the directory where the server asks the root
 		// updater for an update (it writes run-now there). Without it "install
 		// update" is not offered.
 		updateConfigDir: env.UPDATE_CONFIG_DIR || '',
+		// Where the root updater reports what it did (status.json), readable by the server.
+		updateStatusDir: env.UPDATE_STATUS_DIR || (env.UPDATE_CONFIG_DIR ? path.join(path.dirname(env.UPDATE_CONFIG_DIR), 'update-status') : ''),
 		env,
 	};
 }

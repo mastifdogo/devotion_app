@@ -106,6 +106,17 @@ if [ "${SKIP_PIPER:-0}" != 1 ] && [ ! -s "$VOICE_DIR/$VOICE.onnx" ]; then
 	mv "$VOICE_DIR/$VOICE.onnx.part" "$VOICE_DIR/$VOICE.onnx"
 fi
 
+# A first admin password on a machine that has none (a manual install). Nobody
+# chooses it in the browser before signing in; it is replaced by the admin's
+# own at the first sign-in. Not in the template's image, where first boot makes
+# one per container, and nothing at all when a password is already set.
+if [ -d /run/systemd/system ] && [ ! -e "/root/$APP-admin-password" ]; then
+	if pw=$("/usr/local/bin/$APP" init-admin-password) && [ -n "$pw" ]; then
+		(umask 077 && printf '%s\n' "$pw" >"/root/$APP-admin-password")
+		echo "install: the first admin password is in /root/$APP-admin-password"
+	fi
+fi
+
 if [ -d /run/systemd/system ]; then
 	systemctl daemon-reload
 	# reenable: an older path unit was wanted by multi-user.target, this one by paths.target.

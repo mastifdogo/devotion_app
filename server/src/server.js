@@ -16,15 +16,23 @@ const source = (name) => readFileSync(path.join(path.dirname(fileURLToPath(impor
 const WALLPICK = `<script>\n${source('wallpick.js')}</script>`;
 const page = (name) => Buffer.from(source(name).replace('<!-- wallpick.js -->', () => WALLPICK));
 const ADMIN_HTML = page('admin.html');
+// Ledger's look (app.css), its sidebar (shell.js) and the theme choice (theme.js), shared by the pages.
+const STATIC = {
+	'/app.css': { body: Buffer.from(source('static/app.css')), type: 'text/css; charset=utf-8' },
+	'/shell.js': { body: Buffer.from(source('static/shell.js')), type: 'text/javascript; charset=utf-8' },
+	'/theme.js': { body: Buffer.from(source('static/theme.js')), type: 'text/javascript; charset=utf-8' },
+};
 const START_HTML = page('start.html');
 const READ_HTML = page('read.html');
 // Nothing but this server's own pages, scripts and files; never inside another site's frame.
-const CSP_REST = "style-src 'unsafe-inline'; script-src 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+const CSP_REST = "style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 const PAGE_CSP = `default-src 'self'; ${CSP_REST}`;
 const ADMIN_CSP = `default-src 'self'; img-src 'self' https://th.wallhaven.cc; ${CSP_REST}`;
 // On every answer: the type is what the server says it is, no framing, and the address is not passed on to other sites.
 const SAFE_HEADERS = { 'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer' };
 const SESSION_MS = 12 * 60 * 60 * 1000;
+// The shortest admin password the admin may choose.
+export const MIN_PASSWORD = 4;
 
 class HttpError extends Error {
 	constructor(status, message) {
@@ -200,16 +208,21 @@ export function createServer({ config, db, settings, gmail, pipeline, tts, updat
 		}
 	};
 
-	// The admin password: fixed by ADMIN_PASSWORD if that is set, otherwise
-	// chosen in the browser on the first visit and stored as a scrypt hash.
+	// The admin password: fixed by ADMIN_PASSWORD if that is set, otherwise a
+	// scrypt hash in the settings. Nobody chooses it in the browser before
+	// signing in: the first one is generated on the server (devotion
+	// init-admin-password, run by a container's first boot, which puts it in a
+	// root-only file), and whoever signs in with a generated one must choose
+	// their own before anything else.
 	const passwordSet = () => Boolean(config.adminPassword) || settings.get('admin_password_hash') !== '';
+	const mustChange = () => !config.adminPassword && settings.get('admin_password_must_change') === '1';
 	const passwordOk = (password) => {
 		if (typeof password !== 'string') return false;
 		if (config.adminPassword) return sameSecret(password, config.adminPassword);
 		return verifyPassword(password, settings.get('admin_password_hash'));
 	};
 	const checkNewPassword = (password) => {
-		if (typeof password !== 'string' || password.length < 8) throw new HttpError(400, 'Choose a password of at least 8 characters.');
+		if (typeof password !== 'string' || password.length < MIN_PASSWORD) throw new HttpError(400, `Choose a password of at least ${MIN_PASSWORD} characters.`);
 		if (password.length > 200) throw new HttpError(400, 'That password is too long.');
 	};
 	// Behind an https address (a reverse proxy says so), the cookie is never sent over plain http.
@@ -246,13 +259,15 @@ export function createServer({ config, db, settings, gmail, pipeline, tts, updat
 	const rightGuess = (req) => guesses.delete(clientKey(req.socket.remoteAddress));
 
 	const sessionId = (req) => /(?:^|;\s*)sid=([A-Za-z0-9_-]+)/.exec(req.headers.cookie || '')?.[1];
-	const requireAdmin = (req) => {
+	// Signed in with a generated password: only choosing a new one (and logging out) is allowed.
+	const requireAdmin = (req, { whileMustChange = false } = {}) => {
 		const sid = sessionId(req);
 		const expiry = sid && sessions.get(sid);
 		if (!expiry || expiry < Date.now()) {
 			if (sid) sessions.delete(sid);
 			throw new HttpError(401, 'Log in first.');
 		}
+		if (!whileMustChange && mustChange()) throw new HttpError(403, 'Choose your own password first.');
 	};
 	const adminState = async () => ({
 		voices: await voices.list(),
@@ -514,26 +529,21 @@ export function createServer({ config, db, settings, gmail, pipeline, tts, updat
 	route('GET', /^\/$/, (req, res) => send(res, 200, START_HTML, { 'content-security-policy': PAGE_CSP }));
 	route('GET', /^\/read\/?$/, (req, res) => send(res, 200, READ_HTML, { 'content-security-policy': PAGE_CSP }));
 	route('GET', /^\/admin\/?$/, (req, res) => send(res, 200, ADMIN_HTML, { 'content-security-policy': ADMIN_CSP }));
+	route('GET', /^\/(app\.css|shell\.js|theme\.js)$/, (req, res, m) => {
+		const f = STATIC['/' + m[1]];
+		res.writeHead(200, { ...SAFE_HEADERS, 'content-type': f.type, 'content-length': f.body.length, 'cache-control': 'no-cache' });
+		res.end(f.body);
+	});
 
 	// Tells the page which form to show before anyone is logged in.
 	route('GET', /^\/admin\/api\/session$/, (req, res) => {
 		const expiry = sessions.get(sessionId(req));
-		send(res, 200, { version: config.version, needs_setup: !passwordSet(), logged_in: Boolean(expiry && expiry > Date.now()) });
-	});
-
-	// First visit: whoever opens the page first chooses the admin password.
-	// Only possible while no password exists.
-	route('POST', /^\/admin\/api\/setup$/, async (req, res) => {
-		const { password } = await readJson(req);
-		if (passwordSet()) throw new HttpError(409, 'This server is already set up. Log in instead.');
-		checkNewPassword(password);
-		settings.set('admin_password_hash', hashPassword(password));
-		startSession(req, res);
+		send(res, 200, { version: config.version, no_password: !passwordSet(), must_change: mustChange(), min_password: MIN_PASSWORD, logged_in: Boolean(expiry && expiry > Date.now()) });
 	});
 
 	route('POST', /^\/admin\/api\/login$/, async (req, res) => {
 		const { password } = await readJson(req);
-		if (!passwordSet()) throw new HttpError(409, 'No password has been chosen yet. Reload the page to set one.');
+		if (!passwordSet()) throw new HttpError(409, 'This server has no admin password yet. On the Proxmox host run: pct exec <container number> -- devotion reset-admin-password');
 		mayGuess(req);
 		if (!passwordOk(password)) {
 			await wrongGuess(req);
@@ -544,7 +554,7 @@ export function createServer({ config, db, settings, gmail, pipeline, tts, updat
 	});
 
 	route('POST', /^\/admin\/api\/password$/, async (req, res) => {
-		requireAdmin(req);
+		requireAdmin(req, { whileMustChange: true });
 		const { current, password } = await readJson(req);
 		if (config.adminPassword) throw new HttpError(409, 'The password is fixed by ADMIN_PASSWORD in the server\'s environment and cannot be changed here.');
 		mayGuess(req);
@@ -554,7 +564,9 @@ export function createServer({ config, db, settings, gmail, pipeline, tts, updat
 		}
 		rightGuess(req);
 		checkNewPassword(password);
+		if (mustChange() && password === current) throw new HttpError(400, 'Choose a password of your own, not the generated one.');
 		settings.set('admin_password_hash', hashPassword(password));
+		settings.set('admin_password_must_change', '');
 		// Everyone else is logged out; this browser stays in.
 		const mine = sessionId(req);
 		for (const sid of sessions.keys()) if (sid !== mine) sessions.delete(sid);
@@ -860,6 +872,20 @@ export function createServer({ config, db, settings, gmail, pipeline, tts, updat
 		const { tag } = await readJson(req);
 		await updater.requestInstall(String(tag || ''));
 		send(res, 202, { ok: true });
+	});
+
+	// The Updates page: what the root updater last did, and the automatic-updates switch.
+	const updateView = async () => ({ version: config.version, can_install: updater.canInstall(), auto: await updater.autoOn(), last_run: await updater.lastRun() });
+	route('GET', /^\/admin\/api\/update\/status$/, async (req, res) => {
+		requireAdmin(req);
+		send(res, 200, await updateView());
+	});
+	route('POST', /^\/admin\/api\/update\/auto$/, async (req, res) => {
+		requireAdmin(req);
+		const { on } = await readJson(req);
+		if (typeof on !== 'boolean') throw new HttpError(400, 'Send on: true or false.');
+		await updater.setAuto(on);
+		send(res, 200, await updateView());
 	});
 
 	return http.createServer(async (req, res) => {
