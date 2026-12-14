@@ -4,47 +4,51 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Devotion</title>
-<link rel="stylesheet" href="/app.css">
-<script src="/theme.js"></script>
 <script>
 try {
-	// The wallpaper chosen in the reader, behind this page too (app.css shows it when data-wallpaper is set).
-	const root = document.documentElement;
-	const w = localStorage.getItem('read.wallpaper');
-	if (w && /^[A-Za-z0-9]{1,16}$/.test(w)) { root.dataset.wallpaper = w; root.style.setProperty('--wall-image', `url("/api/wallpapers/${w}")`); }
-	const x = localStorage.getItem('read.wallBias'); if (x !== null && Number(x) >= 0 && Number(x) <= 1) root.style.setProperty('--wall-x', Number(x));
-	const o = Number(localStorage.getItem('read.opacity')); if (o >= 50 && o <= 100) root.style.setProperty('--win', o / 100);
+	const t = localStorage.getItem('theme'); if (t === 'dark' || t === 'light') document.documentElement.dataset.theme = t;
+	// The wallpaper chosen in the reader, behind this page too.
+	const w = localStorage.getItem('read.wallpaper'); if (w && /^[A-Za-z0-9]{1,16}$/.test(w)) document.documentElement.dataset.wallpaper = w;
+	const x = localStorage.getItem('read.wallBias'); if (x !== null && Number(x) >= 0 && Number(x) <= 1) document.documentElement.style.setProperty('--wall-x', Number(x));
+	const o = Number(localStorage.getItem('read.opacity')); if (o >= 50 && o <= 100) document.documentElement.style.setProperty('--win', o / 100);
 } catch {}
 </script>
 <style>
-/* Only what this page adds to app.css: the mark, and the two ways in as full-width buttons. */
-:root { --wall-x: .5; }
-:root[data-wallpaper] body { background-position: calc(var(--wall-x) * 100%) 50%; }
-.start { text-align: center; }
-.mark { width: 64px; height: 64px; margin: 0 auto 1rem; border-radius: 50%; background: var(--accent); color: var(--accent-text); display: grid; place-items: center; }
-.mark svg { width: 34px; height: 34px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.start h1 { margin-bottom: .3rem; }
-.start > p { margin: 0 0 1.5rem; }
-.start .button { display: flex; flex-direction: column; align-items: center; gap: .1rem; padding: .8rem 1rem; margin: 0 0 .75rem; white-space: normal; }
-.start .button small { font-weight: 400; font-size: .85rem; opacity: .85; }
+:root { color-scheme: light; --bg:#f6f4ef; --card:#fff; --ink:#22201c; --muted:#6b665d; --line:#ddd8cc; --accent:#3d5a80; --win:1; --wall-x:.5; }
+:root[data-theme="dark"] { color-scheme: dark; --bg:#191816; --card:#232220; --ink:#ece8df; --muted:#a39d91; --line:#3a3834; --accent:#8fb3de; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { color-scheme: dark; --bg:#191816; --card:#232220; --ink:#ece8df; --muted:#a39d91; --line:#3a3834; --accent:#8fb3de; } }
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.5 system-ui, sans-serif; display:grid; place-items:center; padding:1rem; }
+main { width:100%; max-width:24rem; text-align:center; }
+html { background:var(--bg); }
+body { background:var(--bg) center / cover no-repeat fixed; background-position:calc(var(--wall-x) * 100%) 50%; }
+:root[data-wallpaper] main { max-width:26rem; padding:2rem 1.5rem 1.25rem; border-radius:18px; border:1px solid var(--line); background:color-mix(in srgb, var(--card) calc(var(--win) * 100%), transparent); box-shadow:0 8px 32px rgba(0,0,0,.18); -webkit-backdrop-filter:blur(calc((1 - var(--win)) * 24px)); backdrop-filter:blur(calc((1 - var(--win)) * 24px)); }
+.mark { width:64px; height:64px; margin:0 auto 1rem; border-radius:50%; background:var(--accent); display:grid; place-items:center; }
+.mark svg { width:34px; height:34px; }
+h1 { font-size:1.6rem; margin:0 0 .3rem; letter-spacing:.01em; }
+p { color:var(--muted); margin:0 0 1.6rem; }
+a.choice { display:block; padding:.9rem 1rem; border-radius:10px; text-decoration:none; font-weight:600; margin:0 0 .75rem; border:1px solid var(--accent); }
+a.primary { background:var(--accent); color:var(--card); }
+a.secondary { color:var(--accent); background:transparent; }
+a.choice small { display:block; font-weight:400; font-size:.85rem; opacity:.85; margin-top:.15rem; }
+a.choice:focus-visible { outline:3px solid var(--ink); outline-offset:2px; }
 </style>
 </head>
 <body>
-<div class="single">
-	<main class="card start">
-		<div class="mark" aria-hidden="true">
-			<svg viewBox="0 0 24 24"><path d="M12 6c-2-1.3-4.7-2-8-2v14c3.3 0 6 .7 8 2 2-1.3 4.7-2 8-2V4c-3.3 0-6 .7-8 2z"/><path d="M12 6v14"/></svg>
-		</div>
-		<h1>Devotion</h1>
-		<p class="muted">Daily readings and lessons</p>
-		<a class="button primary" href="/read" title="Read and listen in this browser">Continue to Devotion<small>Read and listen</small></a>
-		<a class="button" href="/admin" id="admin" title="Sign in to the admin panel">Sign in to the admin panel<small>Settings, Gmail, voices, wallpapers</small></a>
-	</main>
-</div>
+<main>
+	<div class="mark" aria-hidden="true">
+		<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6c-2-1.3-4.7-2-8-2v14c3.3 0 6 .7 8 2 2-1.3 4.7-2 8-2V4c-3.3 0-6 .7-8 2z"/><path d="M12 6v14"/></svg>
+	</div>
+	<h1>Devotion</h1>
+	<p>Daily readings and lessons</p>
+	<a class="choice primary" href="/read">Continue to Devotion<small>Read and listen</small></a>
+	<a class="choice secondary" href="/admin" id="admin">Sign in to the admin panel<small>Settings, Gmail, voices, wallpapers</small></a>
+</main>
 <!-- wallpick.js -->
 <script>
 const root = document.documentElement;
-const show = (id) => { root.style.setProperty('--wall-image', `url("/api/wallpapers/${encodeURIComponent(id)}")`); };
+const show = (id) => { document.body.style.backgroundImage = `url("/api/wallpapers/${encodeURIComponent(id)}")`; };
 const stored = (key) => { try { return localStorage.getItem(key); } catch { return null; } };
 const last = root.dataset.wallpaper || null;
 if (stored('read.wallRandom')) {

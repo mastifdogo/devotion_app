@@ -683,7 +683,7 @@ test('updates page: what the root updater reported, and automatic updates switch
 	assert.equal((await (await call('/admin/api/update/status')).json()).last_run, null);
 });
 
-test('the pages share Ledger\'s stylesheet and scripts, served by the server itself', async (t) => {
+test('the admin panel uses Ledger\'s stylesheet and scripts, served by the server itself', async (t) => {
 	const { call } = await setup(t);
 	for (const [file, type] of [['/app.css', 'text/css'], ['/shell.js', 'text/javascript'], ['/theme.js', 'text/javascript']]) {
 		const res = await call(file);
@@ -692,11 +692,9 @@ test('the pages share Ledger\'s stylesheet and scripts, served by the server its
 		assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
 	}
 	assert.match(await (await call('/app.css')).text(), /--accent:/);
-	for (const page of ['/', '/admin']) {
-		const html = await (await call(page)).text();
-		assert.match(html, /<link rel="stylesheet" href="\/app.css">/, page);
-		assert.match(html, /<script src="\/theme.js"><\/script>/, page);
-	}
+	const html = await (await call('/admin')).text();
+	assert.match(html, /<link rel="stylesheet" href="\/app.css">/);
+	assert.match(html, /<script src="\/theme.js"><\/script>/);
 });
 
 test('profiles, and notes and highlights kept per profile', async (t) => {
